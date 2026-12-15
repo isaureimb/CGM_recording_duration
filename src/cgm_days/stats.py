@@ -1,20 +1,5 @@
-"""Statistical baselines: variance components, reliability, day-resampling, error metrics.
+"""Statistical baselines: variance components, reliability, day-resampling, error metrics."""
 
-Conventions
------------
-- Day-level summaries are computed per (participant, study day) from 15-min bins.
-- Pooled statistics over a set of days (mean, SD, CV over all readings of those
-  days) are computed from per-day sufficient statistics (count, sum, sum of
-  squares), which makes resampling thousands of day subsets cheap and gives
-  exactly the same values as `features.window_features` (`mean`, `cv`).
-- Reliability follows classical test theory. With one-way random-effects
-  variance components sigma2_b (between participants) and sigma2_w (within
-  participant, between days), the reliability of a k-day mean is the
-  Spearman-Brown value R_k = k*ICC / (1 + (k-1)*ICC), i.e. the squared
-  correlation between the k-day mean and the participant's true long-run mean.
-  Solving R_k = r^2 for k gives the variance-ratio formula of Singh et al.
-  (medRxiv 2024): D = r^2 / (1 - r^2) * sigma2_w / sigma2_b.
-"""
 
 from itertools import combinations
 from pathlib import Path
