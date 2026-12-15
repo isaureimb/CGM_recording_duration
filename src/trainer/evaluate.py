@@ -4,6 +4,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import pandas as pd
+from src.model.basic_models import make_models, get_xy
 from sklearn.metrics import mean_absolute_error, root_mean_squared_error
 
 

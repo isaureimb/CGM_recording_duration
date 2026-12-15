@@ -10,6 +10,7 @@ from sklearn.linear_model import Ridge
 from sklearn.metrics import mean_absolute_error, root_mean_squared_error
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
+from src.model.neural_network import make_mlp
 
 from src.datasets.features import build_xy
 
@@ -49,6 +50,7 @@ def make_models(target: str = "y_mean") -> dict:
                 random_state=42,
             ),
         ),
+        "MLP": make_mlp()
     }
 
 
@@ -62,3 +64,4 @@ def get_xy(raw: pd.DataFrame, k: int, add_extra: bool):
     if not add_extra:
         X = X.drop(columns=["cgm_night_mean", "cgm_day_mean"])
     return X, y
+
