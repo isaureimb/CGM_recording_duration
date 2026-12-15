@@ -27,7 +27,7 @@ import pandas as pd
 from . import config as C
 
 STATS_DIR = C.RESULTS_DIR / "stats"
-WEEKEND_DAYS = (5, 6)  # Saturday, Sunday (pandas day_of_week)
+WEEKEND_DAYS = (5, 6)  
 NIGHT_HOURS = (0, 4)  # ends before the early-morning excursions (05-08 h) of days 1, 2, 5, 6
 
 
@@ -36,10 +36,23 @@ NIGHT_HOURS = (0, 4)  # ends before the early-morning excursions (05-08 h) of da
 # ---------------------------------------------------------------------------
 
 def daily_summary(cgm: pd.DataFrame) -> pd.DataFrame:
-    """One row per (participant, study day) with sufficient statistics and day-level metrics.
+    """Summarise the CGM data day by day: one row per (participant, study day).
 
-    Columns: user_id, day, date, dow (0=Mon), weekend, n, s (sum), ss (sum of
-    squares), mean, sd, cv [%], night_mean (00:00-04:00), coverage (fraction of 96 bins).
+    Parameters:
+    cgm : DataFrame: Output of 'build_cgm_window'.
+
+    Returns:
+    DataFrame
+        Columns:
+          user_id, day   participant and study day (1..12)
+          date           local calendar date of the day (midnight)
+          dow            day of week (0 = Monday, ..., 6 = Sunday)
+          weekend        1 if dow is in WEEKEND_DAYS, else 0
+          n              number of filled 15-min bins that day
+          s, ss          sum and sum of squares of glucose (sufficient statistics)
+          mean, sd, cv   daily mean (mmol/L), SD (mmol/L) and CV (%)
+          night_mean     mean glucose during NIGHT_HOURS (00:00-04:00)
+          coverage       fraction of the 96 daily bins that are filled
     """
     g = cgm.assign(sq=cgm["glucose"] ** 2,
                    night=cgm["glucose"].where(cgm["time"].dt.hour.between(*NIGHT_HOURS, inclusive="left")))
@@ -81,15 +94,23 @@ def pooled_over_days(N, S, SS, mask):
 # ---------------------------------------------------------------------------
 
 def variance_components(Y: np.ndarray, remove_day_effect: bool = False) -> dict:
-    """One-way random-effects ANOVA variance components on a balanced subjects x days matrix.
+    """Split the variance of a daily metric into between-person and within-person parts.
 
-    Works on stacked matrices too (shape (..., n_subjects, n_days)), which is used
-    for bootstrapping. With `remove_day_effect`, a fixed effect of study day
-    (common to all participants, e.g. population drift) is removed first
-    (two-way ANOVA without interaction), so sigma2_w only contains each
-    participant's idiosyncratic day-to-day variation.
+    - sigma2_b: how much participants differ from each other (between-person variance).
+    - sigma2_w: how much a participant varies from one day to the next (within-person variance).
+    - ICC(1) = sigma2_b / (sigma2_b + sigma2_w): reliability of ONE day.
 
-    Returns sigma2_b, sigma2_w, icc (ICC(1), single day), and the mean squares.
+    Parameters:
+    Y : array, shape (..., n_subjects, n_days)
+        Balanced matrix (no NaN) of a daily metric. Extra leading dimensions are
+        treated as independent matrices (used to process many bootstrap
+        resamples at once).
+    remove_day_effect : bool
+        Remove the day-of-study effect before estimating sigma2_w.
+
+    Returns:
+    dict
+        sigma2_b, sigma2_w, icc, msb, msw.
     """
     Y = np.asarray(Y, dtype=float)
     n, d = Y.shape[-2:]
@@ -106,29 +127,19 @@ def variance_components(Y: np.ndarray, remove_day_effect: bool = False) -> dict:
 
 
 def spearman_brown(icc, k):
-    """Reliability of the mean of k parallel days given single-day reliability `icc`."""
+    """Reliability of the mean of k parallel days given single-day reliability 'icc'."""
     k = np.asarray(k, dtype=float)
     return k * icc / (1 + (k - 1) * icc)
 
 
 def days_required(r, sigma2_w, sigma2_b):
-    """Days D needed so the D-day mean correlates r with the true mean (Singh et al. 2024).
-
-    D = r^2 / (1 - r^2) * sigma2_w / sigma2_b. Equivalent to inverting Spearman-Brown
-    with target reliability r^2.
-    """
+    """Days D needed so the D-day mean correlates r with the true mean."""
     r2 = np.asarray(r, dtype=float) ** 2
     return r2 / (1 - r2) * sigma2_w / sigma2_b
 
 
 def icc_from_split_correlations(k, corr, k_ref):
-    """Single-day ICC fitted to correlations between disjoint k-day and k_ref-day pooled estimates.
-
-    Under the parallel-measures model corr(k, k_ref) = sqrt(R_k * R_kref), with
-    R_k given by Spearman-Brown. Fitted by least squares on a fine grid; this
-    yields an "effective" ICC for metrics (like pooled CV) that are not means of
-    daily values.
-    """
+    """Single-day ICC fitted to correlations between disjoint k-day and k_ref-day pooled estimates."""
     grid = np.linspace(1e-3, 0.999, 9990)
     pred = np.sqrt(spearman_brown(grid[:, None], np.asarray(k)[None]) * spearman_brown(grid[:, None], k_ref))
     return float(grid[np.argmin(((pred - np.asarray(corr)[None]) ** 2).sum(1))])
@@ -139,14 +150,34 @@ def icc_from_split_correlations(k, corr, k_ref):
 # ---------------------------------------------------------------------------
 
 def random_day_split_correlations(N, S, SS, ks, k_ref, n_rep, rng) -> pd.DataFrame:
-    """Reliability of pooled k-day estimates by resampling days.
+    """Empirical reliability of k-day estimates, obtained by drawing days at random.
 
-    For each repetition every participant gets an independent random permutation
-    of their days; the first k days give the estimate, the `k_ref` days ranked
-    just after max(ks) give a reference disjoint from every estimate, and the
-    full period gives a second (overlapping) reference. Returns one row per (rep, k, metric) with Pearson correlations
-    across participants: `r_disjoint` (vs the k_ref-day reference) and `r_full`
-    (vs all days).
+    For each repetition, the days of EACH participant are shuffled independently.
+    In that random order:
+      - the first k days give the k-day estimate (for every k in `ks`);
+      - the `k_ref` days ranked just after max(ks) give a reference that never
+        shares a day with any estimate ("disjoint" reference);
+      - all days give a second, "full" reference, which overlaps with the estimate.
+    The Pearson correlation across participants between estimate and reference
+    measures how reliable k days are.
+
+    Parameters:
+    N, S, SS : arrays, shape (n_subjects, n_days)
+        Per-day count, sum and sum of squares of glucose (from `daily_summary`).
+    ks : list[int]
+        Numbers of estimate days to test (e.g. [1, 2, 3, 5, 7]).
+    k_ref : int
+        Number of days in the disjoint reference.
+    n_rep : int
+        Number of random repetitions.
+    rng : np.random.Generator
+        Random generator (seeded by the caller for reproducibility).
+
+    Returns:
+    DataFrame
+        One row per (rep, k, metric) with metric in {"mean", "cv"}:
+          r_disjoint  correlation with the k_ref-day disjoint reference
+          r_full      correlation with all days.
     """
     n_sub, n_days = N.shape
     full = dict(zip(("mean", "sd", "cv"), pooled_over_days(N, S, SS, np.ones_like(N, dtype=bool))))
@@ -164,7 +195,16 @@ def random_day_split_correlations(N, S, SS, ks, k_ref, n_rep, rng) -> pd.DataFra
 
 
 def day_subsets(days, ks):
-    """All subsets of `days` of each size in `ks`, as tuples, with a consecutive-days flag."""
+    """List every possible subset of `days` for each window size in `ks`.
+    Used to compare all ways of choosing k input days (e.g. to check whether
+    k consecutive days are as informative as k days spread over the period).
+
+    Returns:
+    DataFrame
+        One row per subset, with columns:
+          k            subset size;
+          days         tuple of the selected days, in increasing order;
+    """
     out = []
     for k in ks:
         for sub in combinations(days, k):
@@ -178,6 +218,13 @@ def lag_correlations(Y: np.ndarray) -> pd.DataFrame:
     Y: participants x days. Under the parallel-days model behind Spearman-Brown
     this correlation is constant (= ICC); a decay with lag reveals slow
     within-person changes. Pairwise-complete observations are used.
+
+    Returns:
+    DataFrame
+        One row per lag (1 .. n_days - 1) with columns:
+          lag      distance in days |i - j|;
+          corr     mean correlation over the day pairs with that lag;
+          n_pairs  number of day pairs averaged (fewer for long lags, so less precise).
     """
     R = pd.DataFrame(Y).corr().to_numpy()
     d = Y.shape[1]
@@ -185,14 +232,30 @@ def lag_correlations(Y: np.ndarray) -> pd.DataFrame:
 
 
 def subset_category_metrics(est, ref, member, n_draws: int, rng, n_boot: int = 1000) -> dict:
-    """Error metrics of a category of day subsets, each participant weighted equally.
+    """Prediction error of one category of day subsets, with each participant weighted equally.
 
-    est: n_subsets x participants estimates; ref: participants; member:
-    n_subsets x participants boolean (subset belongs to the category for that
-    participant, e.g. "contains no weekend day"). MAE, RMSE and bias average the
-    errors of a participant's member subsets first, then across participants
-    (participant-bootstrap CI on MAE). Pearson r is averaged over `n_draws`
-    random draws of one member subset per participant.
+    Parameters:
+    est : array, shape (n_subsets, n_participants)
+        Estimate of the target (e.g. pooled mean of the subset's days) for each
+        subset and participant.
+    ref : array, shape (n_participants,)
+        True target value (e.g. mean over days 8-12).
+    member : bool array, shape (n_subsets, n_participants)
+        True if the subset belongs to the category for that participant.
+    n_draws : int
+        Number of random draws used to average the Pearson correlation.
+    rng : np.random.Generator
+        Random generator for those draws (seeded by the caller).
+    n_boot : int
+        Number of participant-bootstrap resamples for the MAE confidence interval.
+
+    Returns:
+    dict
+        n_participants  participants with at least one member subset;
+        mae, mae_lo, mae_hi  mean absolute error and its 95% bootstrap CI;
+        rmse            root mean squared error;
+        bias            mean signed error (est - ref; > 0 = overestimation);
+        pearson_r       correlation between estimate and target, averaged over draws.
     """
     err = np.where(member, est - ref, np.nan)
     keep = member.any(0)
@@ -224,19 +287,32 @@ def _pearson_rows(x: np.ndarray, y: np.ndarray) -> np.ndarray:
 
 
 def _metrics(est: np.ndarray, ref: np.ndarray) -> dict:
+    """Error metrics of estimates against reference values, computed along the last axis.
+
+    Returns:
+    dict
+        mae        mean absolute error;
+        rmse       root mean squared error (penalises large errors more);
+        bias       mean signed error (est - ref; > 0 = overestimation);
+        sd_err     SD of the errors (their spread around the bias);
+        pearson_r  correlation between est and ref (ranking ability, ignores bias).
+    """
     err = est - ref
-    with np.errstate(invalid="ignore", divide="ignore"):  # r is NaN for a constant prediction
+    with np.errstate(invalid="ignore", divide="ignore"):  
         r = _pearson_rows(est, ref)
     return {"mae": np.abs(err).mean(-1), "rmse": np.sqrt((err ** 2).mean(-1)), "bias": err.mean(-1),
             "sd_err": err.std(-1, ddof=1), "pearson_r": r}
 
 
 def error_metrics(est, ref, boot_idx: np.ndarray | None = None, alpha: float = 0.05) -> dict:
-    """MAE, RMSE, bias (est - ref), SD of error (bias-free RMSE) and Pearson r.
+    """Error metrics of one set of estimates, optionally with bootstrap confidence intervals.
+    Metrics: MAE, RMSE, bias (mean of est - ref), SD of the error (the RMSE
+    once the bias is removed) and Pearson r.
 
-    With `boot_idx` (from `bootstrap_indices`), adds percentile CIs `<metric>_lo`
-    and `<metric>_hi`. Using the same `boot_idx` for every method makes CIs of
-    different methods paired.
+    Returns:
+    dict
+        mae, rmse, bias, sd_err, pearson_r (floats) and, with `boot_idx`,
+        <metric>_lo and <metric>_hi for each of them.
     """
     est, ref = np.asarray(est, dtype=float), np.asarray(ref, dtype=float)
     out = {k: float(v) for k, v in _metrics(est, ref).items()}
@@ -252,7 +328,7 @@ def error_metrics(est, ref, boot_idx: np.ndarray | None = None, alpha: float = 0
 
 # Okabe-Ito colour-blind-safe palette, in fixed order.
 PALETTE = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#F0E442", "#000000"]
-COL_WIDTH = 3.4  # inches, single column of a two-column paper
+COL_WIDTH = 3.4  
 REF_SHADE = "#E8E8E8"
 
 

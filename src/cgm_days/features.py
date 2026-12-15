@@ -1,9 +1,7 @@
-"""Glycaemic features of an input window, and reference-period targets.
+"""Glycemic features of an input window, and reference-period targets.
 
-All glucose values are in mmol/L on a 15-min grid (see data.bin_readings).
 CONGA, MAGE and SD of rate of change follow the definitions of the R package
-iglu (Broll et al., 2021); they are reimplemented here because iglu-py only
-wraps the R package and requires an R installation.
+iglu (Broll et al., 2021)
 """
 
 import numpy as np
@@ -36,21 +34,29 @@ def sd_roc(x: pd.Series) -> float:
     return float(d.std()) if len(d) > 1 else np.nan
 
 
-def _excursion_amplitudes(x: np.ndarray, threshold: float) -> list[float]:
-    """Peak-to-nadir amplitudes of excursions exceeding `threshold` (hysteresis turning points)."""
+def _excursion_amplitudes(glucose_val: np.ndarray, threshold: float) -> list[float]:
+    """Amplitudes of the glucose excursions larger than `threshold` (helper for MAGE).
+
+    By construction every returned amplitude is larger than `threshold`.
+    For MAGE, `threshold` is usually 1 SD of the participant's glucose, and
+    MAGE is the mean of the returned amplitudes.
+
+    Returns:
+        list: Absolute amplitudes of the excursions, in the order they occur.
+    """
     amps = []
     lo_i = hi_i = 0
     direction = 0  # +1 rising, -1 falling, 0 undetermined
     ext = cand = x[0]
     for i, v in enumerate(x[1:], start=1):
         if direction == 0:
-            if v > x[hi_i]:
+            if v > glucose_val[hi_i]:
                 hi_i = i
-            if v < x[lo_i]:
+            if v < glucose_val[lo_i]:
                 lo_i = i
-            if x[hi_i] - x[lo_i] > threshold:
+            if glucose_val[hi_i] - x[lo_i] > threshold:
                 direction = 1 if hi_i > lo_i else -1
-                ext, cand = (x[lo_i], x[hi_i]) if direction == 1 else (x[hi_i], x[lo_i])
+                ext, cand = (glucose_val[lo_i], glucose_val[hi_i]) if direction == 1 else (glucose_val[hi_i], glucose_val[lo_i])
         elif direction == 1:
             if v > cand:
                 cand = v
@@ -69,10 +75,7 @@ def _excursion_amplitudes(x: np.ndarray, threshold: float) -> list[float]:
 
 
 def mage(x: pd.Series) -> float:
-    """Mean amplitude of glycaemic excursions larger than one SD (rises and falls averaged).
-
-    Gaps up to one hour are linearly interpolated; longer gaps split the series.
-    """
+    """Mean amplitude of glycaemic excursions larger than one SD (rises and falls averaged)."""
     sd = x.std()
     if not np.isfinite(sd) or sd == 0:
         return np.nan
@@ -92,7 +95,19 @@ def modd(x: pd.Series) -> float:
 
 
 def window_features(w: pd.DataFrame) -> dict:
-    """Features of one participant's input window (rows: day, time, glucose)."""
+    """Summary features of one participant's input window (the k days used to predict).
+
+    Computes about 30 CGM features in five groups:
+      - distribution: mean, median, SD, CV, min/max, quantiles, IQR;
+      - time of day: night, daytime and early-morning fasting levels;
+      - time in ranges: % of readings below / above clinical thresholds;
+      - glycaemic variability (iglu-style): CONGA1, SD of rate of change, MAGE,
+        within-day SD, between-day SD, MODD;
+      - data quality / calendar: coverage, fraction of weekend days.
+
+    Returns:
+        dict: Feature name -> value. One dict per (participant, window)
+    """
     g = w["glucose"]
     hour = w["time"].dt.hour
     night = g[(hour >= NIGHT_HOURS[0]) & (hour < NIGHT_HOURS[1])]
@@ -133,14 +148,31 @@ def window_features(w: pd.DataFrame) -> dict:
 
 
 def build_features(cgm: pd.DataFrame, k: int, gap: int = 0) -> pd.DataFrame:
-    """Feature table (one row per participant) for the input window (k, gap)."""
+    """Build the feature table (X) for one input window: one row per participant.
+
+    Parameters:
+        cgm : DataFrame: Output of 'build_cgm_window': columns user_id, day (1..12), time, glucose.
+        k : int: Number of input days (one of C.INPUT_LENGTHS: 1, 2, 3, 5, 7).
+        gap : int: Number of days skipped between the end of the input window and day 8.
+
+    Returns:
+        DataFrame: One row per participant: a user_id column followed by the features returned by 'window_features'. 
+    """
     w = cgm[cgm["day"].isin(C.input_days(k, gap))]
     rows = {uid: window_features(grp) for uid, grp in w.groupby("user_id", sort=True)}
     return pd.DataFrame.from_dict(rows, orient="index").rename_axis("user_id").reset_index()
 
 
 def build_targets(cgm: pd.DataFrame) -> pd.DataFrame:
-    """Reference-period (days 8-12) mean glucose and CV, pooled over all readings."""
+    """Build the targets (y): mean glucose and CV over the reference period (days 8-12).
+
+    Parameters:
+        cgm : DataFrame: Output of 'build_cgm_window'.
+
+    Returns:
+        DataFrame: One row per participant with columns user_id, ref_mean (mmol/L) and
+        ref_cv (%, = 100 * SD / mean).
+    """
     ref = cgm[cgm["day"].isin(C.REF_DAYS)].groupby("user_id")["glucose"].agg(["mean", "std"])
     out = pd.DataFrame({"ref_mean": ref["mean"], "ref_cv": 100 * ref["std"] / ref["mean"]})
     return out.reset_index()
