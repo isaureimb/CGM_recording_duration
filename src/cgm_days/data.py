@@ -53,12 +53,19 @@ def bin_readings(g: pd.DataFrame) -> pd.DataFrame:
 
 
 def local_date(time: pd.Series) -> pd.Series:
-    """Calendar date in local time, as a naive midnight timestamp (DST-safe day arithmetic)."""
+    """Calendar date in local time, as a naive midnight timestamp."""
     return time.dt.tz_localize(None).dt.normalize()
 
 
 def first_complete_run(binned: pd.DataFrame, n_days: int = C.N_DAYS) -> pd.DataFrame:
-    """Per participant, the first date of a run of `n_days` consecutive complete days."""
+    """Find, for each participant, the start of the first run of `n_days` consecutive complete days.
+
+    A day is "complete" when at least MIN_BIN_COVERAGE (75%) of its BINS_PER_DAY (96)
+    15-min bins contain a reading. 
+
+    Returns:
+        DataFrame: Columns user_id and start, one row per eligible participant.
+    """
     binned = binned.assign(date=local_date(binned["time"]))
     n_bins = binned.groupby(["user_id", "date"]).size()
     complete = n_bins[n_bins >= C.MIN_BIN_COVERAGE * C.BINS_PER_DAY].reset_index()[["user_id", "date"]]
@@ -70,7 +77,11 @@ def first_complete_run(binned: pd.DataFrame, n_days: int = C.N_DAYS) -> pd.DataF
 
 
 def build_cgm_window() -> pd.DataFrame:
-    """Long table (user_id, day 1..12, time [Europe/Zurich], glucose) for eligible cohort B participants."""
+    """Build the analysis CGM table: 12 complete days per eligible cohort B participant.
+
+    Returns:
+        DataFrame: Long table with columns user_id, time, glucose and day
+    """
     meta = load_metadata()
     ids = meta.loc[meta["cohort"] == C.COHORT, "id"]
     g = load_raw_glucose()
@@ -84,7 +95,14 @@ def build_cgm_window() -> pd.DataFrame:
 
 
 def build_participants(cgm: pd.DataFrame) -> pd.DataFrame:
-    """Participant-level covariates for the eligible sample (one row per participant)."""
+    """Build participant-level covariates for the eligible sample.
+
+    Derives age, BMI, sex, waist-to-hip ratio and the weekday of day 1 from the
+    metadata. 
+
+    Returns:
+        DataFrame: One row per eligible participant with the columns listed in `keep`
+    """
     meta = load_metadata().rename(columns={"id": "user_id"})
     meta = meta[meta["user_id"].isin(cgm["user_id"].unique())].copy()
     first_day = local_date(cgm.groupby("user_id")["time"].min()).rename("window_start")
