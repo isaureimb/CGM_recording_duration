@@ -1,13 +1,12 @@
 """Paths and study-design constants shared by every script.
 
-The study design (fixed by the hosting lab):
+The study design:
 - Cohort B only.
 - For each participant we keep the first run of N_DAYS consecutive *complete*
   calendar days (>= MIN_BIN_COVERAGE of the 96 expected 15-min bins).
 - Days REF_DAYS (8..12) form the fixed reference period whose mean glucose and
   CV are the targets.
 - Input windows of k days end `gap` days before the reference period:
-  input days = [8 - gap - k, 7 - gap]; this requires gap <= 7 - k.
 """
 
 import os
@@ -31,8 +30,8 @@ COHORT = "cohort_b"
 # Raw timestamps are UTC (verified on daylight-saving nights: no missing or repeated
 # local hour); days and hours of the day are defined in Swiss local time.
 TIMEZONE = "Europe/Zurich"
-GLUCOSE_RANGE = (2.2, 27.8)   # FreeStyle Libre reporting range, mmol/L
-FLAT_RUN_MIN = 12             # >= 12 identical consecutive readings (~3 h) = sensor artefact
+GLUCOSE_RANGE = (2.2, 27.8)   
+FLAT_RUN_MIN = 12             # >= 12 identical consecutive readings (~3 h) 
 BIN = "15min"
 BIN_SHIFT_MIN = 10            # a reading >= 10 min after the previous one in its bin moves to the next bin
 BINS_PER_DAY = 96
