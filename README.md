@@ -1,149 +1,99 @@
-# PyTorch Template for DL projects
+# How many CGM days are enough?
 
-<p align="center">
-  <a href="#about">About</a> •
-  <a href="#tutorials">Tutorials</a> •
-  <a href="#examples">Examples</a> •
-  <a href="#installation">Installation</a> •
-  <a href="#how-to-use">How To Use</a> •
-  <a href="#useful-links">Useful Links</a> •
-  <a href="#credits">Credits</a> •
-  <a href="#license">License</a>
-</p>
+EPFL CS-433 Machine Learning, project 2 (ML4Science), with the lab running the Food & You study.
 
-<p align="center">
-<a href="https://github.com/Blinorot/pytorch_project_template/generate">
-  <img src="https://img.shields.io/badge/use%20this-template-green?logo=github">
-</a>
-<a href="https://github.com/Blinorot/pytorch_project_template/blob/main/LICENSE">
-   <img src=https://img.shields.io/badge/license-MIT-blue.svg>
-</a>
-<a href="https://github.com/Blinorot/pytorch_project_template/blob/main/CITATION.cff">
-   <img src="https://img.shields.io/badge/cite-this%20repo-purple">
-</a>
-</p>
+The project predicts each participant's **mean glucose** and **glucose coefficient of variation (CV)** over a fixed reference period (study days 8–12) from a short continuous glucose monitoring (CGM) recording of k ∈ {1, 2, 3, 5, 7} preceding days. Input windows end immediately before day 8 or leave a gap of g days. It compares direct estimates, statistical reliability baselines and learned models (ridge, random forest, LightGBM), and analyses where and why prediction errors occur.
 
-## About
+Report: [`report/report.pdf`](report/report.pdf) (source in `report/report.tex`).
 
-This repository contains a template for [PyTorch](https://pytorch.org/)-based Deep Learning projects.
+## Setup
 
-The template utilizes different python-dev techniques to improve code readability. Configuration methods enhance reproducibility and experiments control.
+Requires [uv](https://docs.astral.sh/uv/) and Python 3.12 (uv installs it if needed).
 
-The repository is released as a part of the [HSE DLA course](https://github.com/markovka17/dla), however, can easily be adopted for any DL-task.
-
-This template is the official recommended template for the [EPFL CS-433 ML Course](https://www.epfl.ch/labs/mlo/machine-learning-cs-433/).
-
-**New:** we added a [HF Main](https://github.com/Blinorot/pytorch_project_template/tree/hf_main) variant of the template with [HuggingFace](https://huggingface.co/) Integration for multi-GPU and multi-node training, automatic mixed precision, gradient accumulation, and seamless HuggingFace Ecosystem Compatibility.
-
-> 📖 **If you use this template in your work, please cite this repository or include a reference. Attribution supports the project and encourages continued development.**
-
-## Tutorials
-
-This template utilizes experiment tracking techniques, such as [WandB](https://docs.wandb.ai/) and [Comet ML](https://www.comet.com/docs/v2/), and [Hydra](https://hydra.cc/docs/intro/) for the configuration. It also automatically reformats code and conducts several checks via [pre-commit](https://pre-commit.com/). If you are not familiar with these tools, we advise you to look at the tutorials below:
-
-- [Python Dev Tips](https://github.com/ebezzam/python-dev-tips): information about [Git](https://git-scm.com/doc), [pre-commit](https://pre-commit.com/), [Hydra](https://hydra.cc/docs/intro/), and other stuff for better Python code development. The YouTube recording of the workshop is available [here](https://youtu.be/okxaTuBdDuY).
-
-- [Seminar on R&D Coding 2025](https://youtu.be/PE1zaW5it_A): Seminar from the [LauzHack Deep Learning Bootcamp](https://github.com/LauzHack/deep-learning-bootcamp/) with discussion on logging, project-based coding, configuration, and reproducibility. The materials can be found [here](https://github.com/LauzHack/deep-learning-bootcamp/tree/summer25/day05).
-
-- [Seminar on R&D Coding 2024](https://youtu.be/sEA-Js5ZHxU): Seminar from the [LauzHack Deep Learning Bootcamp](https://github.com/LauzHack/deep-learning-bootcamp/) with template discussion and reasoning. It also explains how to work with [WandB](https://docs.wandb.ai/). The seminar materials can be found [here](https://github.com/LauzHack/deep-learning-bootcamp/blob/main/day03/Seminar_WandB_and_Coding.ipynb).
-
-- [HSE DLA Course Introduction Week](https://github.com/markovka17/dla/tree/2024/week01): combines the two seminars above into one with some updates, including an extra example for [Comet ML](https://www.comet.com/docs/v2/).
-
-- [PyTorch Basics](https://github.com/markovka17/dla/tree/2024/week01/intro_to_pytorch): several notebooks with [PyTorch](https://pytorch.org/docs/stable/index.html) basics and corresponding seminar recordings from the [LauzHack Deep Learning Bootcamp](https://github.com/LauzHack/deep-learning-bootcamp/).
-
-To start working with a template, just click on the `use this template` button.
-
-<a href="https://github.com/Blinorot/pytorch_project_template/generate">
-  <img src="https://img.shields.io/badge/use%20this-template-green?logo=github">
-</a>
-
-You can choose any of the branches as a starting point. [Set your choice as the default branch](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-branches-in-your-repository/changing-the-default-branch) in the repository settings. You can also [delete unnecessary branches](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/creating-and-deleting-branches-within-your-repository).
-
-## Examples
-
-> [!IMPORTANT]
-> The main branch leaves some of the code parts empty or fills them with dummy examples, showing just the base structure. The final users can add code required for their own tasks.
-
-You can find examples of this template completed for different tasks in other branches:
-
-- [HF Main](https://github.com/Blinorot/pytorch_project_template/tree/hf_main): the variant of the `main` branch with [HuggingFace](https://huggingface.co/) Integration. Supports multi-GPU and multi-node training, automatic mixed precision, gradient accumulation, and seamless HuggingFace Ecosystem Compatibility.
-
-- [Image classification](https://github.com/Blinorot/pytorch_project_template/tree/example/image-classification): simple classification problem on [MNIST](https://yann.lecun.com/exdb/mnist/) and [CIFAR-10](https://www.cs.toronto.edu/~kriz/cifar.html) datasets.
-
-- [ASR](https://github.com/Blinorot/pytorch_project_template/tree/example/asr): template for the automatic speech recognition (ASR) task. Some of the parts (for example, `collate_fn` and beam search for `text_encoder`) are missing for studying purposes of [HSE DLA course](https://github.com/markovka17/dla).
-
-## Installation
-
-Installation may depend on your task. The general steps are the following:
-
-0. (Optional) Create and activate new environment using [`conda`](https://conda.io/projects/conda/en/latest/user-guide/getting-started.html) or `venv` ([`+pyenv`](https://github.com/pyenv/pyenv)).
-
-   a. `conda` version:
-
-   ```bash
-   # create env
-   conda create -n project_env python=PYTHON_VERSION
-
-   # activate env
-   conda activate project_env
-   ```
-
-   b. `venv` (`+pyenv`) version:
-
-   ```bash
-   # create env
-   ~/.pyenv/versions/PYTHON_VERSION/bin/python3 -m venv project_env
-
-   # alternatively, using default python version
-   python3 -m venv project_env
-
-   # activate env
-   source project_env/bin/activate
-   ```
-
-1. Install all required packages
-
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-2. Install `pre-commit`:
-   ```bash
-   pre-commit install
-   ```
-
-## How To Use
-
-To train a model, run the following command:
-
-```bash
-python3 train.py -cn=CONFIG_NAME HYDRA_CONFIG_ARGUMENTS
+```sh
+uv sync                    # creates .venv with the pinned dependencies (uv.lock)
+brew install libomp        # macOS only: OpenMP runtime required by LightGBM
 ```
 
-Where `CONFIG_NAME` is a config from `src/configs` and `HYDRA_CONFIG_ARGUMENTS` are optional arguments.
+Main dependencies: pandas 3, numpy, scipy, scikit-learn, LightGBM, statsmodels, matplotlib, seaborn, pyarrow (exact versions in `uv.lock`).
 
-To run inference (evaluate the model or save predictions):
+To build the report you also need [tectonic](https://tectonic-typesetting.github.io/) (`brew install tectonic`).
 
-```bash
-python3 inference.py HYDRA_CONFIG_ARGUMENTS
+## Data
+
+The data are participant-level health records from the Food & You cohort. **They are not included in this repository** and must be obtained from the host lab. Place the two files at the repository root, or point `CGM_RAW_DIR` to their folder:
+
+| File | Content |
+|---|---|
+| `glucose.csv` | `read_at`, `user_id`, `val`: FreeStyle Libre readings in mmol/L, ~15-min interval |
+| `metadata.csv` | One row per participant: cohort, demographics, anthropometrics, questionnaire answers |
+
+All derived participant-level data (`data/processed/`, `results/predictions/`) are git-ignored; only aggregated results and figures are versioned.
+
+## Reproducing the results
+
+Run the scripts in order from the repository root:
+
+```sh
+uv run python scripts/01_prepare_data.py          # ~20 s   cleaning, 12-day windows, targets, frozen splits, features
+uv run python scripts/02_eda.py                   # ~10 s   sample flow, cohort table, drift plots
+uv run python scripts/03_statistical_baselines.py # ~20 s   direct estimates, ICC / D formula, sampling designs, drift mixed model
+uv run python scripts/04_train_models.py          # ~25 min nested-CV benchmark of every model on 22 windows x 25 splits
+uv run python scripts/05_evaluate.py              # ~20 s   error analysis, CIs, minimum-days table, classification
+tectonic report/report.tex                        # report PDF
 ```
 
-## Useful Links:
+Useful options:
+- `04_train_models.py --quick` runs only gap 0 and one CV repeat (a few minutes).
+- `04_train_models.py --skip-benchmark` recomputes summaries from saved predictions.
+- `04_train_models.py --start-year-sensitivity` runs the start-year sensitivity analysis only.
+- `05_evaluate.py --summary PATH` saves a markdown summary of every result with exact numbers.
 
-You may find the following links useful:
+Every random component uses seed 0, so reruns give identical numbers.
 
-- [Report branch](https://github.com/Blinorot/pytorch_project_template/tree/report): Guidelines for writing a scientific report/paper (with an emphasis on DL projects).
+## Study design
 
-- [CLAIRE Template](https://github.com/CLAIRE-Labo/python-ml-research-template): additional template by [EPFL CLAIRE Laboratory](https://www.epfl.ch/labs/claire/) that can be combined with ours to enhance experiments reproducibility via [Docker](https://www.docker.com/).
+| Choice | Value |
+|---|---|
+| Cohort | Food & You cohort B; 864 participants with CGM → **667** with ≥ 12 consecutive complete days |
+| Time zone | Raw timestamps are UTC (verified on daylight-saving nights); converted to Europe/Zurich, so days and hours are local |
+| Cleaning | Values outside the sensor range 2.2–27.8 mmol/L and flat-line runs of ≥ 12 identical consecutive readings (3–5 h, sensor artefact) removed: 3,202 readings (0.3 %) |
+| Binning | 15-min bins on the UTC grid; a reading ≥ 10 min after another in the same bin moves to the next bin, closer readings (overlapping sensors) are averaged |
+| Complete day | ≥ 75 % of the 96 bins present |
+| Study day 1 | First day of the first run of 12 consecutive complete days (the sensor-insertion day is partial and skipped) |
+| Targets | Mean glucose and CV (SD / mean, %) pooled over days 8–12 |
+| Input window (k, gap) | Days `[8 − gap − k, 7 − gap]`, with gap ≤ 7 − k (22 windows) |
+| Evaluation | 5 × 5-fold cross-validation over **participants**, frozen in `data/processed/splits.parquet` and shared by every method |
+| Tuning | Inner 5-fold CV on the outer-training participants; preprocessing fit inside training folds only |
+| Uncertainty | 1000 participant-bootstrap resamples (seed 0), shared across methods so that differences are paired |
 
-- [Mamba](https://github.com/mamba-org/mamba) and [Poetry](https://python-poetry.org/): alternatives to [Conda](https://conda.io/projects/conda/en/latest/user-guide/getting-started.html) and [pip](https://pip.pypa.io/en/stable/installation/) package managers given above.
+## Repository layout
 
-- [Awesome README](https://github.com/matiassingers/awesome-readme): a list of awesome README files for inspiration. Check the basics [here](https://github.com/PurpleBooth/a-good-readme-template).
+```
+src/cgm_days/              shared library (installed in editable mode by uv sync)
+  config.py                paths, study-design constants, input_days(k, gap)
+  data.py                  loading, 15-min binning, 12-day window selection, covariates, frozen splits
+  features.py              29 window features (incl. CONGA, MAGE, SD of rate of change, MODD) and targets
+  stats.py                 variance components, ICC, Spearman-Brown, D formula, bootstrap, figure style
+  models.py                model zoo and nested cross-validation (regression + high-CV classification)
+  model_diagnostics.py     validation and learning curves
+  evaluation.py            metrics, paired bootstrap, error concentration, minimum-days table
+scripts/01..05_*.py        pipeline steps (see above)
+results/
+  stats/                   statistical baselines and EDA tables
+  predictions/             out-of-fold predictions of every model (participant-level: git-ignored, regenerate with 04)
+  models/                  per-fold metrics, summaries, selected hyper-parameters, importances
+  evaluation/              error analysis tables (+ LaTeX tables used in the report)
+figures/                   all figures (PDF + PNG); prefixes stats_, models_, eval_
+report/                    LaTeX source, bibliography and compiled PDF
+```
 
-## Credits
+## Notes on implementation
 
-This repository is based on a heavily modified fork of [pytorch-template](https://github.com/victoresque/pytorch-template) and [asr_project_template](https://github.com/WrathOfGrapes/asr_project_template) repositories.
+- **Glycaemic variability metrics.** CONGA, MAGE and the SD of the rate of change follow the definitions of the R package [iglu](https://irinagain.github.io/iglu/) (Broll et al., 2021). We re-implemented them in Python (`features.py`) because `iglu-py` only wraps the R package and needs a working R installation. The implementations are checked on synthetic signals with known values.
+- **Fasting glucose.** Meal timestamps were not used, so fasting glucose is approximated by the 04:00–06:00 mean.
+- **Model selection.** Ridge (CGM features) and L2 logistic regression are the primary models, declared in advance. An "inner-CV selected" method picks the best model per split using training data only. Test folds are never used for selection.
 
-## License
+## External libraries
 
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](/LICENSE)
+scikit-learn (Pedregosa et al., 2011), LightGBM (Ke et al., 2017), statsmodels (Seabold & Perktold, 2010), pandas, numpy, scipy, matplotlib, seaborn. Metric definitions follow iglu (Broll et al., 2021).
