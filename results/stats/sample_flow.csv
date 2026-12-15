@@ -1,0 +1,8 @@
+step,n
+cohort B participants (metadata),868
+with any CGM reading,864
+readings removed (outside 2.2-27.8 mmol/L or flat-line runs),3202
+">= 12 complete days (>= 75% of bins), any order",738
+>= 12 consecutive complete days (analysis sample),667
+median calendar days with any CGM data (participants with CGM),15
+median complete days (participants with CGM),13

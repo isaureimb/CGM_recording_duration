@@ -26,9 +26,9 @@ import time
 
 import pandas as pd
 
-from cgm_days import config as C
-from cgm_days import models as M
-from cgm_days import model_diagnostics as D
+from src.cgm_days import config as C
+from src.cgm_days import models as M
+from src.cgm_days import model_diagnostics as D
 
 MODELS_DIR = C.RESULTS_DIR / "models"
 

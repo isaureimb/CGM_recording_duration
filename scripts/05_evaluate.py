@@ -26,11 +26,11 @@ import pandas as pd
 from scipy import stats as sps
 from sklearn.metrics import precision_recall_curve, roc_curve
 
-from cgm_days import config as C
-from cgm_days import evaluation as E
-from cgm_days.data import load_cgm, load_participants
-from cgm_days.features import load_features, load_targets
-from cgm_days.stats import COL_WIDTH, apply_paper_style, k_colors
+from src.cgm_days import config as C
+from src.cgm_days import evaluation as E
+from src.cgm_days.data import load_cgm, load_participants
+from src.cgm_days.features import load_features, load_targets
+from src.cgm_days.stats import COL_WIDTH, apply_paper_style, k_colors
 
 BY = ["target", "model", "feature_set", "k", "gap"]
 TARGETS = ["ref_mean", "ref_cv"]

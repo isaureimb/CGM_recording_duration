@@ -47,14 +47,14 @@ def _excursion_amplitudes(glucose_val: np.ndarray, threshold: float) -> list[flo
     amps = []
     lo_i = hi_i = 0
     direction = 0  # +1 rising, -1 falling, 0 undetermined
-    ext = cand = x[0]
-    for i, v in enumerate(x[1:], start=1):
+    ext = cand = glucose_val[0]
+    for i, v in enumerate(glucose_val[1:], start=1):
         if direction == 0:
             if v > glucose_val[hi_i]:
                 hi_i = i
             if v < glucose_val[lo_i]:
                 lo_i = i
-            if glucose_val[hi_i] - x[lo_i] > threshold:
+            if glucose_val[hi_i] - glucose_val[lo_i] > threshold:
                 direction = 1 if hi_i > lo_i else -1
                 ext, cand = (glucose_val[lo_i], glucose_val[hi_i]) if direction == 1 else (glucose_val[hi_i], glucose_val[lo_i])
         elif direction == 1:

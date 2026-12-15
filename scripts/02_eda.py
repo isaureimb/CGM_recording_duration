@@ -18,11 +18,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from cgm_days import config as C
-from cgm_days import stats as S
-from cgm_days.data import (bin_readings, clean_readings, first_complete_run, load_cgm, load_metadata,
+from src.cgm_days import config as C
+from src.cgm_days import stats as S
+from src.cgm_days.data import (bin_readings, clean_readings, first_complete_run, load_cgm, load_metadata,
                            load_participants, load_raw_glucose, local_date)
-from cgm_days.features import load_targets
+from src.cgm_days.features import load_targets
 
 
 def sample_flow() -> pd.DataFrame:

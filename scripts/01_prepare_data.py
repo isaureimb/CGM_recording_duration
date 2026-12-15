@@ -3,9 +3,9 @@
 Usage: uv run python scripts/01_prepare_data.py
 """
 
-from cgm_days import config as C
-from cgm_days.data import build_cgm_window, build_participants, make_splits
-from cgm_days.features import build_features, build_targets, feature_path
+from src.cgm_days import config as C
+from src.cgm_days.data import build_cgm_window, build_participants, make_splits
+from src.cgm_days.features import build_features, build_targets, feature_path
 
 
 def main():

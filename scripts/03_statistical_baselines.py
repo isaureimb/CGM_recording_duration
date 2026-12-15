@@ -26,10 +26,10 @@ import statsmodels.formula.api as smf
 from scipy import stats as sps
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
-from cgm_days import config as C
-from cgm_days import stats as S
-from cgm_days.data import load_cgm, load_participants
-from cgm_days.features import load_features, load_targets
+from src.cgm_days import config as C
+from src.cgm_days import stats as S
+from src.cgm_days.data import load_cgm, load_participants
+from src.cgm_days.features import load_features, load_targets
 
 N_BOOT = 1000
 N_RESAMPLE = 500           # day-resampling repetitions in (b)

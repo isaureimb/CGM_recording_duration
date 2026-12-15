@@ -1,0 +1,7 @@
+outcome,model,sigma2_intercept,sigma2_resid,sd_slope_per_day
+mean,A,0.2864,0.07644,
+mean,B,0.2882,0.05398,0.04234
+night_mean,A,0.3008,0.2253,
+night_mean,B,0.3023,0.2057,0.03936
+cv,A,9.877,12.55,
+cv,B,9.927,11.9,0.2825

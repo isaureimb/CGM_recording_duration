@@ -1,0 +1,7 @@
+outcome,dropped,lr_stat,df,p
+mean,study day,531.2,11,7.007e-107
+mean,day of week,56.67,6,2.128e-10
+night_mean,study day,530.4,11,1.06e-106
+night_mean,day of week,29.4,6,5.121e-05
+cv,study day,1237,11,1.897e-258
+cv,day of week,22.16,6,0.001132

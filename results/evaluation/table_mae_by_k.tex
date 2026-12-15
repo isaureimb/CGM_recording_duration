@@ -1,0 +1,30 @@
+\begin{table}[t]
+\centering
+\footnotesize
+\caption{MAE [95\% participant-bootstrap CI] of the reference-period estimate by number of input days (gap 0), pooled over 5 repeats of 5-fold CV.}
+\label{tab:mae_by_k}
+\begin{tabular}{llccc}
+\toprule
+Target & Method & k=1 & k=3 & k=7 \\
+\midrule
+Mean glucose (mmol/L) & Population mean & 0.43 [0.40, 0.46] & 0.43 [0.40, 0.46] & 0.43 [0.40, 0.46] \\
+ & Direct & 0.23 [0.22, 0.25] & 0.22 [0.20, 0.23] & 0.24 [0.23, 0.26] \\
+ & Calibrated direct & 0.21 [0.20, 0.23] & 0.20 [0.19, 0.21] & 0.21 [0.20, 0.23] \\
+ & Ridge (CGM) & 0.21 [0.20, 0.22] & 0.19 [0.18, 0.21] & 0.20 [0.19, 0.22] \\
+ & Ridge (CGM+cov.) & 0.21 [0.20, 0.22] & 0.20 [0.18, 0.21] & 0.20 [0.19, 0.22] \\
+ & Random forest (CGM) & 0.22 [0.20, 0.23] & 0.20 [0.19, 0.22] & 0.21 [0.20, 0.23] \\
+ & LightGBM (CGM) & 0.22 [0.21, 0.24] & 0.21 [0.19, 0.22] & 0.22 [0.20, 0.23] \\
+ & LightGBM (CGM+cov.) & 0.22 [0.21, 0.24] & 0.21 [0.19, 0.22] & 0.22 [0.20, 0.23] \\
+ & Inner-CV selected & 0.21 [0.20, 0.22] & 0.20 [0.18, 0.21] & 0.20 [0.19, 0.22] \\
+Glucose CV (\% points) & Population mean & 2.9 [2.8, 3.1] & 2.9 [2.8, 3.1] & 2.9 [2.8, 3.1] \\
+ & Direct & 3.0 [2.8, 3.2] & 3.3 [3.2, 3.5] & 3.3 [3.1, 3.5] \\
+ & Calibrated direct & 2.3 [2.1, 2.4] & 2.2 [2.1, 2.3] & 2.1 [1.9, 2.2] \\
+ & Ridge (CGM) & 2.2 [2.1, 2.3] & 2.0 [1.9, 2.2] & 1.9 [1.8, 2.0] \\
+ & Ridge (CGM+cov.) & 2.2 [2.0, 2.3] & 2.0 [1.9, 2.2] & 1.9 [1.8, 2.0] \\
+ & Random forest (CGM) & 2.3 [2.1, 2.4] & 2.1 [2.0, 2.3] & 2.0 [1.9, 2.1] \\
+ & LightGBM (CGM) & 2.3 [2.1, 2.4] & 2.1 [2.0, 2.3] & 2.0 [1.8, 2.1] \\
+ & LightGBM (CGM+cov.) & 2.2 [2.1, 2.4] & 2.1 [2.0, 2.2] & 2.0 [1.8, 2.1] \\
+ & Inner-CV selected & 2.2 [2.0, 2.3] & 2.1 [1.9, 2.2] & 1.9 [1.8, 2.0] \\
+\bottomrule
+\end{tabular}
+\end{table}
