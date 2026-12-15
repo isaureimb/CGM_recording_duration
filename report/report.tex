@@ -1,0 +1,138 @@
+\documentclass[10pt,conference,compsocconf]{IEEEtran}
+
+\usepackage{hyperref}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath,amssymb}
+\usepackage{iftex}
+\ifXeTeX
+  \usepackage{fontspec}
+  \setmainfont{texgyretermes}[Extension=.otf, UprightFont=*-regular, BoldFont=*-bold, ItalicFont=*-italic, BoldItalicFont=*-bolditalic]
+\fi
+\usepackage{xcolor}
+\usepackage{xspace}
+
+\graphicspath{{../figures/}}
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+\newcommand{\mmol}{\,mmol/L\xspace}
+
+\begin{document}
+\title{How Many CGM Days Are Enough? Learned Calibration of Short Glucose Recordings in a Free-Living Cohort}
+
+\author{
+  \IEEEauthorblockN{Lila Reinhardt, Isaure Imberton, Laetitia Espinosa}
+  \IEEEauthorblockA{\textit{CS-433 Machine Learning, EPFL} --- hosted by the lab running the Food \& You study\\
+  \{lila.reinhardt, isaure.imberton, laetitia.espinosa\}@epfl.ch}
+}
+
+\maketitle
+
+\begin{abstract}
+Continuous glucose monitors (CGMs) are increasingly used in nutrition studies of people without diabetes, but how many days of recording are needed to characterise a person's glycaemia is unclear. Using 667 participants of the Food \& You cohort with 12 consecutive complete CGM days, we estimate mean glucose and glucose coefficient of variation (CV) on a fixed reference period (days 8--12) from 1--7 preceding input days. Simply averaging the input days is \emph{biased}: glucose drifts upward over the wear period and protocol-related morning excursions inflate early-day variability, so the direct CV estimate is worse than predicting the cohort average, and adding days does not help. A ridge regression on 29 CGM features, trained on other participants, removes this bias and lowers the mean absolute error (MAE) by 9--16\% for mean glucose and 25--42\% for CV (paired bootstrap $p<0.002$; better in all 250 participant-level test folds across windows and targets). With the model, 2--3 days suffice for mean glucose (MAE $\approx 0.20$\mmol), while CV keeps improving up to 7 days; a gap between input and reference hurts mean glucose but barely affects CV.
+\end{abstract}
+
+\section{Introduction}
+CGMs record interstitial glucose every 15 minutes for up to two weeks. Wearing a sensor is costly and burdensome, so study designers need to know how many days of recording yield a reliable picture of a person's usual glycaemia. Existing guidance comes mostly from type~1 diabetes, where at least 12 days are recommended for variability metrics~\cite{neylon2014minimum}; the host lab answered the analogous question for dietary records with variance-ratio methods~\cite{singh2025minimum}. Recent work forecasts week-ahead glycaemic metrics with tabular models in diabetes~\cite{cichosz2026forecasting,burks2025chrono}.
+
+We study the non-diabetic, free-living setting and ask: (i) how well do mean glucose and CV computed on $k\in\{1,2,3,5,7\}$ input days estimate the same quantities on a later, fixed reference period, and (ii) can supervised models trained on other participants improve on these direct estimates, and for whom do they fail? Our contributions are: a leakage-free benchmark over 22 input windows and 25 participant-level splits; the finding that the direct estimate is limited by \emph{systematic} drift rather than sampling noise, which classical reliability formulas miss; and an error analysis showing that a regularised linear calibration removes this bias, with clear limits on who benefits.
+
+\section{Data and Study Design}
+\label{sec:data}
+\textbf{Cohort.} Cohort~B of Food \& You comprises 868 adults (864 with CGM data) who wore a FreeStyle Libre sensor for about two weeks. Timestamps are in UTC (on daylight-saving nights no local hour is missing or repeated) and were converted to Swiss local time, so that days and hours of the day follow the participants' clocks. We removed values outside the sensor range (below 2.2\mmol) and 211 flat-line runs of $\ge$12 identical consecutive readings (3--5\,h constant to 0.01\mmol, 0.3\% of readings), which are not physiological. Readings were assigned to 15-min bins; a reading arriving $\ge$10\,min after another in the same bin moves to the next bin, and closer readings (from the few participants with two overlapping sensors) are averaged. A day is \emph{complete} when at least 75\% of its 96 bins are present. The sensor-insertion day is almost always partial (13\% complete), so study day~1 is the first day of the first run of 12 consecutive complete days. 667 participants have such a run and form our sample (51\% female, age $41\pm13$\,y, BMI $23.7\pm3.5$\,kg/m$^2$, 5 reporting diabetes).
+
+\textbf{Targets and windows.} The reference period is fixed to study days 8--12. Targets are the reference mean glucose ($5.46\pm0.57$\mmol) and CV ($14.7\pm3.7$\%, SD/mean pooled over all reference readings). An input window of $k$ days with gap $g$ uses days $[8-g-k,\,7-g]$, so the reference never moves while the input shrinks or recedes ($g\le 7-k$; 22 windows).
+
+\textbf{Features.} Computed on the input window only (29 features): mean, median, SD, CV, extremes and quantiles; night (00--06\,h), daytime and pre-breakfast (04--06\,h; a fasting proxy, as meal times were not used) means and SDs; percent time below 3.9 and above 7.8/10\mmol~\cite{battelino2019tir}; CONGA$_1$, SD of the rate of change and MAGE following the \texttt{iglu} definitions~\cite{broll2021iglu} (re-implemented in Python, as \texttt{iglu-py} requires R); between-day SD of daily means and MODD ($k\ge2$); coverage and fraction of weekend days. Participant covariates (age, sex, BMI, waist-to-hip ratio) form an optional feature set.
+
+\section{Methods}
+\label{sec:methods}
+\textbf{Statistical baselines.} The \emph{direct} estimate is the input-window mean or CV. Reliability is quantified by the single-day intra-class correlation (ICC) from a random-intercept model of daily means, the Spearman--Brown curve, and the number of days needed for reliability $r$, $D=\frac{r^2}{1-r^2}\frac{\sigma^2_w}{\sigma^2_b}$~\cite{singh2025minimum}; for CV, reliability is estimated by resampling days. A linear mixed model (statsmodels~\cite{seabold2010statsmodels}) of daily mean and CV on study day and weekday (participant random intercept) separates the two sources of drift.
+
+\textbf{Learned models.} All regressors predict the reference target from the input features: \emph{population mean} (training mean, no CGM); \emph{calibrated direct} (OLS of the target on the single matching input statistic, i.e.\ learned bias correction and shrinkage); \emph{ridge} ($\alpha\in 10^{[-2,4]}$, 13 values; for CV the inner CV also chooses whether to model $\log$CV); \emph{random forest} (100 trees, max.\ features $\in\{0.2,0.5\}$, min.\ leaf $\in\{3,10,25\}$); and \emph{LightGBM}~\cite{ke2017lightgbm} (rounds $\in\{50,100,200\}$, leaves $\in\{2,4,15\}$, learning rate 0.05), using scikit-learn~\cite{pedregosa2011sklearn}. Missing values are median-imputed and linear-model inputs standardised inside the pipelines. For the secondary task (reference CV above the training-set 75th percentile, $\approx$17\%), we compare the raw input CV as a score with L2 logistic regression ($C\in10^{[-3,2]}$), random forest and LightGBM; decision thresholds maximise Youden's $J$ on inner-CV predictions.
+
+\textbf{Evaluation protocol.} All methods are evaluated on the same frozen splits: 5 repetitions of 5-fold cross-validation over \emph{participants}, so no participant is in both training and test data. Hyper-parameters are selected by an inner 5-fold CV on the outer training set (MAE for regression, log-loss for classification). To avoid selecting on test folds, ridge on CGM features (logistic for classification) was declared the primary model in advance; we also report an \emph{inner-CV selected} model that picks, in each split, the method with the best inner-CV score (ridge in 242 of 250 split--target cases at gap 0). We report MAE, bias, Lin's concordance (CCC)~\cite{lin1989ccc}, and ROC-AUC, sensitivity and Brier score, with 95\% CIs from 1000 bootstrap resamples of participants; the same resamples are used for every method, so differences are paired.
+
+\section{Results}
+\label{sec:results}
+\textbf{Glucose drifts over the wear period.} Daily mean glucose rises and daily CV falls across study days (Fig.~\ref{fig:drift}). Dropping study day from the mixed model costs far more fit than dropping weekday (likelihood-ratio $\chi^2=531$ vs.\ 57 for the mean, 1237 vs.\ 22 for CV). Two components stand out. First, a slow rise of +0.024\mmol/day over 24\,h and +0.037/day at night (00--04\,h), when nobody eats; the night-time rise is present in every start year. Second, morning excursions concentrated on study days 1, 2, 5 and 6, independent of weekday, which raise daily CV by 1.7 points. On days 5--6, 63\% of participants rise $\ge$3\mmol above their fasting level (median peak at 08:15), against 13\% on days 8--12, with a sharp peak, fast return and undershoot typical of a fasting carbohydrate load; we hypothesise that these are standardised test meals of the study protocol. The apparent ``weekend'' bump arises because Tuesday is the most common start day (24\% of participants). The true weekday effect is small ($-0.03$\mmol and $-0.25$ CV points at weekends).
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{stats_drift_model.pdf}
+  \caption{Mixed-model effects of study day (left; reference days shaded) and weekday (right) on daily mean glucose (top) and daily CV (bottom), with 95\% CIs. The drift is tied to study day, not weekday.}
+  \label{fig:drift}
+\end{figure}
+
+\textbf{Reliability formulas are over-optimistic.} The single-day ICC of mean glucose is 0.78, giving $D=0.5$ and 1.2 days for $r=0.8$ and 0.9; for daily CV the ICC is 0.40 ($D=2.7$ and 6.5 days). These assume exchangeable days, but the correlation between two days' means decays from 0.90 (one day apart) to 0.67 (eleven days apart). Predicting days 8--12 from the preceding days therefore plateaus at $r\approx0.88$ for the mean from $k=2$, and reaches only 0.65 for CV at $k=7$.
+
+\textbf{The direct estimate is biased; learned calibration fixes it.} Because of the drift, the direct estimate under-estimates mean glucose (bias $-0.06$ to $-0.11$\mmol) and over-estimates CV ($+0.3$ to $+2.7$ points, Fig.~\ref{fig:days}). Adding days does not reduce its error, and for CV it is \emph{worse than ignoring the CGM} and predicting the cohort mean (MAE 3.0--3.3 vs.\ 2.9). Learned models remove the bias (Table~\ref{tab:main}). Ridge lowers MAE relative to the direct estimate by 0.021 [0.013, 0.030]\mmol at $k=1$ and 0.038 [0.028, 0.049] at $k=7$ for the mean, and by 0.76 [0.60, 0.93] and 1.38 [1.19, 1.57] CV points (all $p<0.002$), and beats the direct estimate in every one of the 25 test folds at every $k$ for both targets. Most of this gain is bias correction: ridge improves on the single-variable calibration by only 0.003--0.011\mmol for the mean (significant only for $k\ge5$) and by 0.09--0.16 CV points (significant at every $k$). Covariates change MAE by at most 0.03 CV points and tree ensembles bring no gain; validation curves show ridge near its bias limit and LightGBM overfitting beyond $\sim$200 rounds, and learning curves show the trees need 300--500 training participants to match the linear calibration.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\caption{MAE at gap 0 (5$\times$5-fold participant CV). Mean glucose in mmol/L, CV in percentage points. Bold: primary model. 95\% CIs are about $\pm0.013$\,mmol/L and $\pm0.14$ CV points (full table in the repository).}
+\label{tab:main}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccccc}
+\toprule
+ & \multicolumn{3}{c}{Mean glucose} & \multicolumn{3}{c}{Glucose CV} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Method & $k{=}1$ & $k{=}3$ & $k{=}7$ & $k{=}1$ & $k{=}3$ & $k{=}7$ \\
+\midrule
+Population mean    & 0.428 & 0.428 & 0.428 & 2.93 & 2.93 & 2.93 \\
+Direct             & 0.233 & 0.217 & 0.242 & 2.96 & 3.34 & 3.28 \\
+Calibrated direct  & 0.214 & 0.201 & 0.215 & 2.29 & 2.19 & 2.06 \\
+\textbf{Ridge (CGM)} & \textbf{0.211} & \textbf{0.195} & \textbf{0.204} & \textbf{2.21} & \textbf{2.04} & \textbf{1.90} \\
+Ridge (CGM+cov.)   & 0.210 & 0.196 & 0.204 & 2.18 & 2.04 & 1.89 \\
+Random forest      & 0.217 & 0.203 & 0.213 & 2.28 & 2.12 & 2.00 \\
+LightGBM           & 0.222 & 0.206 & 0.216 & 2.26 & 2.10 & 1.97 \\
+Inner-CV selected  & 0.211 & 0.196 & 0.204 & 2.18 & 2.05 & 1.89 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.92\columnwidth]{eval_error_vs_days.pdf}
+  \caption{MAE vs.\ number of input days immediately preceding the reference period, with 95\% participant-bootstrap CIs. Dotted: population mean (no CGM).}
+  \label{fig:days}
+\end{figure}
+
+\textbf{How many days?} With ridge, mean-glucose error is lowest at $k=3$--5 (0.195\mmol) and essentially flat beyond $k=2$; the MAE falls below 0.2\mmol (about 0.09 points of glucose management indicator) from $k=2$ [95\% interval 1 to $>$7]. For CV, error keeps decreasing up to $k=7$ (2.21 $\to$ 1.90); MAE $\le2$ points, about half the between-person SD, requires $k=5$ [2, $>$7]. Classification of high CV follows the same pattern: ROC-AUC rises from 0.79 [0.75, 0.83] at $k=1$ to 0.84 [0.81, 0.88] at $k=7$ for logistic regression, against 0.78 and 0.83 for the raw input CV, with sensitivity 0.73--0.76 at the training-chosen threshold.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.92\columnwidth]{eval_gap_curves.pdf}
+  \caption{MAE vs.\ gap between input window and reference period, one line per input length $k$ (shaded: 95\% CI).}
+  \label{fig:gap}
+\end{figure}
+
+\textbf{Recency matters for the mean, not for CV.} Leaving a gap before the reference period steadily degrades mean-glucose estimates (Fig.~\ref{fig:gap}; ridge, $k=1$: 0.211 at $g=0$ to 0.285 at $g=6$), consistent with the drift. CV estimates from ridge are nearly insensitive to the gap (2.21--2.46 at $k=1$), whereas the direct CV error peaks when the input contains day 6.
+
+\textbf{Who carries the error?} Errors are moderately concentrated: the 10\% worst-predicted participants carry 28--32\% of the total absolute error and about half of the squared error. Removing the model's worst 5\% lowers its $k=7$ MAE from 0.204 to 0.175\mmol (CV: 1.90 to 1.61). High-error participants are those whose glucose genuinely changed between input and reference ($|\text{input}-\text{reference}|$ median 0.57 vs.\ 0.17\mmol, Cliff's $\delta=0.83$), who have higher reference CV (16.9 vs.\ 14.5\%) and more time above 10\mmol (BH-adjusted $q<10^{-3}$). The same participants are hard for both methods for the mean (top-10\% Jaccard 0.47--0.60) but not for CV (0.23--0.34): the model fixes the direct estimate's spike-driven CV errors but, through shrinkage, under-predicts the most variable participants (Fig.~\ref{fig:scatter}).
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.9\columnwidth]{eval_scatter_ref_cv.pdf}
+  \caption{Observed vs.\ predicted reference CV (averaged over repeats) for the direct estimate and ridge at $k=1$ and $k=7$; line: identity.}
+  \label{fig:scatter}
+\end{figure}
+
+\section{Discussion}
+In this cohort, the limiting factor for short CGM recordings is not day-to-day noise but systematic change over the wear period. A simple, transparent fix (a regularised linear model trained on other participants) removes the bias and makes 2--3 days sufficient for mean glucose; CV needs about 5--7 days. Flexible models do not help at this sample size, and covariates add little. Classical $D$ estimates (0.5--1.2 days for the mean) are too optimistic for predicting a specific future period, because days are not exchangeable.
+
+\textbf{Limitations.} The learned correction partly encodes this study's protocol (drift and the day-specific morning excursions), and will not transfer unchanged to studies with a different schedule; whether the drift reflects sensor ageing or habituation cannot be resolved here (night-time drift suggests the sensor). Mean glucose is about 0.5\mmol higher in participants starting in 2022--23, possibly due to a device change; in a post-hoc sensitivity analysis, adding start-year indicators lowers the ridge mean-glucose MAE by a further 0.010--0.014\mmol (better in 84--100\% of folds) but leaves CV unchanged, consistent with a calibration offset rather than a change in variability. With year included, the single-variable calibration matches ridge for $k\le3$, so ridge's small edge for the mean largely absorbed this shift. Start year describes this cohort, not a transferable predictor, so it is not part of our main models. The 12-day frame limits gaps to $g\le7-k$, the sample is a healthy Swiss cohort, and meal records, which could confirm the test-meal hypothesis and give a true fasting glucose, were not used.
+
+\section*{Ethical Risks}
+\textbf{Risk.} The main risk is that shortened recordings systematically misrepresent participants with the most variable glucose. Our calibrated models trade agreement for lower average error: by shrinking predictions towards the cohort mean, ridge under-predicts the CV of the most variable participants (Fig.~\ref{fig:scatter}), and participants with time above 10\mmol are over-represented among the largest errors. If a study adopted 1--3-day recordings based on our average-error results, the people most likely to have impaired glucose regulation would be the ones whose variability is under-estimated, and about a quarter of high-CV participants would be missed by the classifier (sensitivity 0.73--0.76). Affected stakeholders are these participants (and, indirectly, populations served by research conclusions drawn from such studies); the likelihood is moderate given the observed error patterns, and the severity is limited in a research setting but would be higher if the method were used for screening.
+
+\textbf{Evaluation and mitigation.} We quantified the risk with subgroup error analysis (characteristics of the 10\% highest-error participants, with multiple-testing correction), concordance in addition to MAE, and sensitivity at a training-defined cutoff. In response, we report these subgroup results and the CCC alongside average errors, present the minimum-days recommendation separately for CV (which needs more days), and state that the models are calibrated on a mostly healthy cohort and must not be used for clinical decisions. A second, data-related risk is privacy: CGM traces and questionnaires are sensitive health data. We used pseudonymised identifiers only, and neither raw nor derived participant-level data are included in the public code repository. A barrier we could not remove is generalisation: the cohort contains only five participants reporting diabetes, so error in that group cannot be assessed.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\appendix
+\section*{Use of AI Tools}
+\todo{Adapt to what the team actually did.} We used an LLM coding assistant (Claude Code) to scaffold the repository, implement the data pipeline, feature extraction, model benchmark and evaluation scripts, and draft parts of this report. The assistant was run as several coordinated agents (statistics, models, evaluation) on a shared, frozen data and split definition. All design decisions were discussed with the host lab, and we checked the code, reran every script end to end, and verified every reported number against the generated result files. Metric implementations (MAGE, CONGA, SD of rate of change) were tested on synthetic signals with known values.
+
+\end{document}

@@ -98,9 +98,10 @@ class DirectRegressor(RegressorMixin, BaseEstimator):
 
 
 class DirectScoreClassifier(ClassifierMixin, BaseEstimator):
-    """No-learning baseline: the single input statistic is used as a (non-probability) score.
+    """Rule-based baseline classifier for `high_cv` using the raw input CV as a score.
 
-    Fitting only chooses the hard-label threshold (Youden's J on the training scores).
+    Trains no model weights; `fit` selects the input-CV cutoff maximizing Youden's J
+    on the training set, and `predict` outputs 1 if input CV >= cutoff (0 otherwise).
     """
 
     def fit(self, X, y):
@@ -117,7 +118,7 @@ class DirectScoreClassifier(ClassifierMixin, BaseEstimator):
 
 
 class LogTargetRegressor(RegressorMixin, BaseEstimator):
-    """Wrap a regressor so that it is optionally fitted on log(y) and back-transformed with exp.
+    """tests whether predicting log(CV) performs better than predicting CV directly
 
     `log_target` is a hyper-parameter, so the inner CV decides whether the transform helps.
     """
@@ -160,6 +161,7 @@ class ModelSpec:
 
 
 def _prefixed(grid: dict, prefix: str) -> dict:
+    """Add a prefix to every hyper-parameter name in `grid`, for use with sklearn Pipelines."""
     return {f"{prefix}{name}": values for name, values in grid.items()}
 
 
