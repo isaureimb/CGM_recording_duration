@@ -26,7 +26,7 @@ pip install -e .
 
 ## Data
 
-The data are participant-level health records from the Food & You cohort. **They are not included in this repository** and must be downloaded from [this dataset](https://www.kaggle.com/datasets/pubreinhardt/how-many-cgm-days-are-enough). Place the two files in the `data/` folder at the repository root, or point `CGM_RAW_DIR` to their folder:
+The data are participant-level health records from the Food & You cohort. **They are not included in this repository** and must be downloaded from [this dataset](https://huggingface.co/datasets/lilarein/MLproject2). Place the two files in the `data/` folder at the repository root, or point `CGM_RAW_DIR` to their folder:
 
 | File | Content |
 |---|---|
