@@ -1,23 +1,26 @@
 # How many CGM days are enough?
+> **CS-433 | Machine Learning @ EPFL**  
+> Project in collaboration with the **Food & You** lab  
+> **Authors:** Lila Reinhardt, Isaure Imberton, Laetitia Espinosa
 
-EPFL CS-433 Machine Learning, project 2 (ML4Science), with the lab running the Food & You study.
+## Introduction
 
 The project predicts each participant's **mean glucose** and **glucose coefficient of variation (CV)** over a fixed reference period (study days 8–12) from a short continuous glucose monitoring (CGM) recording of k ∈ {1, 2, 3, 5, 7} preceding days. Input windows end immediately before day 8 or leave a gap of g days. It compares direct estimates, statistical reliability baselines and learned models (ridge, random forest, LightGBM), and analyses where and why prediction errors occur.
 
 Report: [`report/report.pdf`](report/report.pdf) (source in `report/report.tex`).
 
+![Prediction error (MAE) vs. recording length k](figures/eval_error_vs_days.png)
+
 ## Setup
 
-Requires [uv](https://docs.astral.sh/uv/) and Python 3.12 (uv installs it if needed).
+Requires Python 3.10+ (tested on Python 3.10–3.12). Create a virtual environment and install the dependencies and local package in editable mode:
 
 ```sh
-uv sync                    # creates .venv with the pinned dependencies (uv.lock)
-brew install libomp        # macOS only: OpenMP runtime required by LightGBM
+python -m venv .venv
+source .venv/bin/activate        # On Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+pip install -e . 
 ```
-
-Main dependencies: pandas 3, numpy, scipy, scikit-learn, LightGBM, statsmodels, matplotlib, seaborn, pyarrow (exact versions in `uv.lock`).
-
-To build the report you also need [tectonic](https://tectonic-typesetting.github.io/) (`brew install tectonic`).
 
 ## Data
 
@@ -35,13 +38,11 @@ All derived participant-level data (`data/processed/`, `results/predictions/`) a
 Run the scripts in order from the repository root:
 
 ```sh
-uv run python scripts/01_prepare_data.py          # ~20 s   cleaning, 12-day windows, targets, frozen splits, features
-uv run python scripts/02_eda.py                   # ~10 s   sample flow, cohort table, drift plots
-uv run python scripts/03_statistical_baselines.py # ~20 s   direct estimates, ICC / D formula, sampling designs, drift mixed model
-uv run python scripts/04_train_models.py          # ~25 min nested-CV benchmark of every model on 22 windows x 25 splits
-uv run python scripts/05_evaluate.py              # ~20 s   error analysis, CIs, minimum-days table, classification
-tectonic report/report.tex                        # report PDF
-```
+python scripts/01_prepare_data.py          # ~20 s   cleaning, 12-day windows, targets, frozen splits, features
+python scripts/02_eda.py                   # ~10 s   sample flow, cohort table, drift plots
+python scripts/03_statistical_baselines.py # ~20 s   direct estimates, ICC / D formula, sampling designs, drift mixed model
+python scripts/04_train_models.py          # ~25 min nested-CV benchmark of every model on 22 windows x 25 splits
+python scripts/05_evaluate.py              # ~20 s   error analysis, CIs, minimum-days table, classification```
 
 Useful options:
 - `04_train_models.py --quick` runs only gap 0 and one CV repeat (a few minutes).
@@ -70,7 +71,7 @@ Every random component uses seed 0, so reruns give identical numbers.
 ## Repository layout
 
 ```
-src/cgm_days/              shared library (installed in editable mode by uv sync)
+src/cgm_days/              shared library (installed in editable mode via pip install -e .)
   config.py                paths, study-design constants, input_days(k, gap)
   data.py                  loading, 15-min binning, 12-day window selection, covariates, frozen splits
   features.py              29 window features (incl. CONGA, MAGE, SD of rate of change, MODD) and targets
