@@ -1,6 +1,6 @@
-"""Build every derived dataset: 12-day CGM windows, covariates, targets, frozen splits, features.
+"""Build all derived datasets in data/processed/: 12-day CGM windows, covariates, targets, splits, features.
 
-Usage: uv run python scripts/01_prepare_data.py
+Usage: PYTHONPATH=. python scripts/01_prepare_data.py   (set CGM_RAW_DIR to the folder with the raw CSV files)
 """
 
 from src.cgm_days import config as C
@@ -9,11 +9,11 @@ from src.cgm_days.features import build_features, build_targets, feature_path
 
 
 def main():
-    """
-    Run the full data preparation pipeline and save each derived dataset to parquet: the CGM windows,
-    the participant covariates, the targets, the data splits, and one feature table per input window (k
-    input days, gap before the reference period). The other scripts rely on these files, so this one has
-    to be run first.
+    """Run the data preparation and save every derived table to data/processed/.
+
+    Writes the 12-day CGM table, the participant covariates, the targets (days 8-12),
+    the frozen outer splits and one feature table per input window (k, gap) in
+    data/processed/features/. All other scripts read these files, so this one runs first.
     """
     (C.PROCESSED_DIR / "features").mkdir(parents=True, exist_ok=True)
 

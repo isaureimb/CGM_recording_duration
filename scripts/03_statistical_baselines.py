@@ -1,20 +1,7 @@
-"""Statistical baselines for "how many CGM days are enough?".
+"""Statistical baselines (no learning): direct estimates, reliability, choice of days, drift, morning excursions.
 
-(a) Direct short-window estimates of the days 8-12 targets, per input window (k, gap),
-    with participant-bootstrap 95% CIs.
-(b) Reliability: variance components of daily mean glucose and daily CV, ICC,
-    Spearman-Brown curves, days required D for r = 0.8 / 0.9; pooled-CV (and
-    pooled-mean) reliability by resampling days; correlation decay with lag.
-(c) Sampling design: consecutive vs spread days, weekday-only vs weekend-including,
-    with/without the study-day-locked excursion days, all subsets of days 1-7,
-    evaluated against the days 8-12 reference and against the full 12-day value.
-(d) Drift: linear mixed models of day-level metrics on study day and day of week.
-(e) Shape of the early-morning excursions (prevalence, timing, peak-aligned profile)
-    on the excursion days vs ordinary days, to check the test-meal hypothesis.
-
-Outputs: results/stats/*.csv and figures/stats_*.{pdf,png}.
-
-Usage: uv run python scripts/03_statistical_baselines.py
+Writes results/stats/*.csv and figures/stats_*.{pdf,png}.
+Usage: PYTHONPATH=. python scripts/03_statistical_baselines.py
 """
 
 import warnings
@@ -46,10 +33,14 @@ TARGETS = {"mean": ("ref_mean", "Mean glucose", "mmol/L"), "cv": ("ref_cv", "Glu
 # ---------------------------------------------------------------------------
 
 def direct_estimates(targets: pd.DataFrame, boot_idx: np.ndarray) -> pd.DataFrame:
-    """
-    Evaluate the non-ML baselines. For every window (k, gap), the value measured on the input days is
-    used as-is to predict the days 8-12 value. Predicting the cohort mean for everyone (computed
-    in-sample) is added as a point of comparison. Errors come with bootstrap CIs.
+    """(a) Error of the direct estimate for every input window (k, gap).
+
+    The mean or CV of the input days is used as is to predict the days 8-12 value.
+    The cohort mean (computed on all participants) is added as a point of
+    comparison. Errors come with participant-bootstrap CIs.
+
+    Returns:
+        DataFrame: one row per (target, method, window) with the metrics of stats.error_metrics.
     """
     rows = []
     for metric, (ref_col, _, _) in TARGETS.items():
@@ -66,10 +57,7 @@ def direct_estimates(targets: pd.DataFrame, boot_idx: np.ndarray) -> pd.DataFram
 
 
 def plot_direct(tab: pd.DataFrame):
-    """
-    Plot the MAE (top) and bias (bottom) of the direct estimates against the gap, with one line per
-    input length k and one column per target.
-    """
+    """MAE (top) and bias (bottom) of the direct estimate against the gap, one line per k, one column per target."""
     colors = S.k_colors()
     fig, axes = plt.subplots(2, 2, figsize=(S.COL_WIDTH, 2.9), sharex=True)
     for j, (metric, (_, name, unit)) in enumerate(TARGETS.items()):
@@ -105,11 +93,14 @@ def plot_direct(tab: pd.DataFrame):
 # ---------------------------------------------------------------------------
 
 def variance_component_table(daily: pd.DataFrame, start_year: np.ndarray, boot_idx: np.ndarray) -> pd.DataFrame:
-    """
-    Split the variability of daily mean and daily CV into between- and within-participant parts, and
-    derive the ICC and the number of days D needed for r = 0.8 and 0.9, with bootstrap CIs. Three
-    variants are computed: raw, with the study-day effect removed, and with both the study-day effect
-    and start-year level shifts removed.
+    """(b) Variance components of the daily mean and daily CV, with ICC and days required D.
+
+    Splits the variance into between- and within-participant parts and derives the
+    ICC and the number of days D for r = 0.8 and 0.9, with bootstrap CIs. Three
+    variants: raw, study-day effect removed, study-day effect and start-year shifts removed.
+
+    Returns:
+        DataFrame: one row per (metric, adjustment).
     """
     rows = []
     for metric in ("mean", "cv"):
@@ -133,10 +124,13 @@ def variance_component_table(daily: pd.DataFrame, start_year: np.ndarray, boot_i
 
 
 def resampling_reliability(N, S_, SS, rng) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """
-    Estimate reliability empirically by correlating k-day estimates (random days from 1-12) with
-    estimates from 5 other random days. Return the summary per (metric, k), and the effective single-day
-    ICC and D fitted to these correlations under the parallel-days model.
+    """(b) Empirical reliability of pooled mean and CV by resampling days.
+
+    Correlates k-day estimates (random days among 1-12) with 5 other random days, then
+    fits the single-day ICC and D that explain these correlations (parallel-days model).
+
+    Returns:
+        tuple: (summary per metric and k, effective ICC and D per metric).
     """
     ks = list(range(1, 8))
     raw = S.random_day_split_correlations(N, S_, SS, ks, k_ref=len(C.REF_DAYS), n_rep=N_RESAMPLE, rng=rng)
@@ -154,9 +148,9 @@ def resampling_reliability(N, S_, SS, rng) -> tuple[pd.DataFrame, pd.DataFrame]:
 
 
 def reliability_curve(vc: pd.DataFrame, eff: pd.DataFrame) -> pd.DataFrame:
-    """
-    Compute the Spearman-Brown reliability R_k for k = 1 to 12 days from each ICC estimate, along with
-    the implied correlation with the true value, sqrt(R_k).
+    """(b) Spearman-Brown reliability R_k for k = 1 to 12 from each ICC estimate, and sqrt(R_k).
+
+    sqrt(R_k) is the expected correlation of the k-day estimate with the true value.
     """
     ks = np.arange(1, C.N_DAYS + 1)
     rows = []
@@ -172,9 +166,9 @@ def reliability_curve(vc: pd.DataFrame, eff: pd.DataFrame) -> pd.DataFrame:
 
 
 def plot_reliability(curve: pd.DataFrame, resamp: pd.DataFrame, direct: pd.DataFrame, eff: pd.DataFrame):
-    """
-    Plot the correlation against the number of input days, comparing the theoretical curves, the
-    random-day resampling and the direct estimates observed with no gap.
+    """(b) Correlation against number of input days.
+
+    Compares the theoretical curves, random-day resampling and the observed direct estimate (gap 0).
     """
     fig, axes = plt.subplots(1, 2, figsize=(S.COL_WIDTH, 1.75), sharey=True)
     ks = np.arange(1, 8)
@@ -208,19 +202,13 @@ def plot_reliability(curve: pd.DataFrame, resamp: pd.DataFrame, direct: pd.DataF
 
 
 def lag_table(daily: pd.DataFrame) -> pd.DataFrame:
-    """
-    Compute the correlation between two days as a function of the lag separating them, for daily mean,
-    CV and nocturnal mean.
-    """
+    """(b) Correlation between two days as a function of their lag, for daily mean, CV and nocturnal mean."""
     out = [S.lag_correlations(S.day_matrix(daily, m)).assign(metric=f"daily_{m}") for m in ("mean", "cv", "night_mean")]
     return pd.concat(out)[["metric", "lag", "corr", "n_pairs"]]
 
 
 def plot_lag(lags: pd.DataFrame, vc: pd.DataFrame):
-    """
-    Plot the between-day correlation against the lag. The dashed lines show the ICC, which is the value
-    expected if it did not depend on the lag (parallel days).
-    """
+    """(b) Between-day correlation against lag; dashed lines show the ICC (expected value if days were parallel)."""
     fig, ax = plt.subplots(figsize=(S.COL_WIDTH * 0.55, 1.6))
     for color, metric, label in [(S.PALETTE[0], "mean", "Daily mean"), (S.PALETTE[2], "cv", "Daily CV")]:
         t = lags[lags["metric"] == f"daily_{metric}"]
@@ -241,11 +229,14 @@ def plot_lag(lags: pd.DataFrame, vc: pd.DataFrame):
 # ---------------------------------------------------------------------------
 
 def sampling_comparison(daily: pd.DataFrame, targets: pd.DataFrame, rng) -> pd.DataFrame:
-    """
-    Test whether the choice of input days matters, not only their number. All k-day subsets of days 1-7
-    are evaluated and grouped by category (consecutive or not, weekend, excursion days). Two references
-    are used: days 8-12 and all 12 days (which overlaps the input days). Each 7-day stretch has one
-    Saturday and one Sunday, so weekend exposure is balanced across participants.
+    """(c) Does the choice of input days matter, not only their number?
+
+    Evaluates every k-day subset of days 1-7, grouped by category (consecutive or not,
+    with or without weekend days, with or without the excursion days 1, 2, 5, 6),
+    against two references: days 8-12 and all 12 days (which overlaps the input).
+
+    Returns:
+        DataFrame: one row per (reference, target, k, category).
     """
     days = np.arange(1, C.N_DAYS + 1)
     N, S_, SS = (S.day_matrix(daily, c) for c in ("n", "s", "ss"))
@@ -293,10 +284,7 @@ def sampling_comparison(daily: pd.DataFrame, targets: pd.DataFrame, rng) -> pd.D
 
 
 def plot_sampling(tab: pd.DataFrame):
-    """
-    Plot the MAE of the main categories of day subsets against k, using the days 8-12 reference, with
-    one panel per target.
-    """
+    """(c) MAE of the main categories of day subsets against k (days 8-12 reference), one panel per target."""
     t = tab[tab["reference"] == "days_8_12"]
     series = [("layout", "consecutive", "Consecutive", S.PALETTE[0], "o", "-"),
               ("layout", "non-consecutive", "Non-consecutive", S.PALETTE[1], "s", "-"),
@@ -329,9 +317,7 @@ DRIFT_OUTCOMES = {"mean": "Daily mean [mmol/L]", "night_mean": "Nocturnal mean [
 
 
 def _fit(formula, data, re_formula=None, reml=True):
-    """
-    Fit a linear mixed model grouped by participant, silencing convergence and runtime warnings.
-    """
+    """(d) Fit a linear mixed model with a random intercept per participant, hiding convergence warnings."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConvergenceWarning)
         warnings.simplefilter("ignore", RuntimeWarning)
@@ -339,9 +325,7 @@ def _fit(formula, data, re_formula=None, reml=True):
 
 
 def _coef_table(res, outcome, model) -> pd.DataFrame:
-    """
-    Extract the fixed effects of a fitted model (estimate, 95% CI and p-value) as a table.
-    """
+    """(d) Fixed effects of a fitted mixed model as a table: estimate, 95% CI and p-value."""
     ci = res.conf_int()
     fe = res.fe_params.index
     return pd.DataFrame({"outcome": outcome, "model": model, "term": fe, "coef": res.fe_params.values,
@@ -350,11 +334,14 @@ def _coef_table(res, outcome, model) -> pd.DataFrame:
 
 
 def drift_models(daily: pd.DataFrame, participants: pd.DataFrame):
-    """
-    Test whether daily metrics drift over the study days or vary with the weekday. Model A uses study
-    day and weekday as categories, with likelihood-ratio tests for each block. Model B uses a linear day
-    trend, weekend and excursion indicators, and a participant-specific slope, and is also fitted per
-    start year. Return the coefficients, tests, variances and yearly slopes.
+    """(d) Do the daily metrics drift over the study days or depend on the weekday?
+
+    Model A: study day and weekday as categories, with likelihood-ratio tests for each
+    block. Model B: linear day trend, weekend and excursion-day indicators and a
+    random slope per participant; also fitted per start year.
+
+    Returns:
+        tuple: (coefficients, LR tests, variance components, slopes per start year).
     """
     d = daily.copy()
     d["day_c"] = d["day"] - (C.N_DAYS + 1) / 2
@@ -393,10 +380,7 @@ def drift_models(daily: pd.DataFrame, participants: pd.DataFrame):
 
 
 def _effects(coefs: pd.DataFrame, outcome: str, prefix: str, ref_level: int) -> pd.DataFrame:
-    """
-    Select the model A effects of one factor (study day or weekday) and add the reference level with an
-    effect of 0.
-    """
+    """(d) Model A effects of one factor (study day or weekday), with the reference level added at 0."""
     t = coefs[(coefs["model"] == "A") & (coefs["outcome"] == outcome) & coefs["term"].str.startswith(prefix)]
     t = t.assign(level=t["term"].str.extract(r"T\.[dw](\d+)", expand=False).astype(int))
     ref = pd.DataFrame({"level": [ref_level], "coef": [0.0], "ci_lo": [0.0], "ci_hi": [0.0]})
@@ -404,10 +388,7 @@ def _effects(coefs: pd.DataFrame, outcome: str, prefix: str, ref_level: int) -> 
 
 
 def plot_drift(coefs: pd.DataFrame):
-    """
-    Plot the model A effects with their CIs: study day compared with day 1 (left) and weekday compared
-    with Monday (right).
-    """
+    """(d) Model A effects with CIs: study day vs day 1 (left) and weekday vs Monday (right)."""
     fig, axes = plt.subplots(2, 2, figsize=(S.COL_WIDTH, 2.6), sharey="row",
                              gridspec_kw={"width_ratios": [C.N_DAYS, 7]})
     rows = [(("mean", "24 h mean", S.PALETTE[0], "o"), ("night_mean", "Nocturnal (00–04 h)", S.PALETTE[1], "s")),
@@ -447,9 +428,13 @@ DAY_GROUPS = {"days 1-2": (1, 2), "days 5-6": (5, 6), "days 3, 4, 7": (3, 4, 7),
 
 
 def morning_peaks(cgm: pd.DataFrame) -> pd.DataFrame:
-    """
-    For each participant and day, find the fasting baseline (median glucose 03:00-05:00), the highest
-    reading between 04:00 and 11:00, its time, and its rise above the baseline.
+    """(e) Morning peak of each participant-day.
+
+    Fasting baseline = median glucose 03:00-05:00; peak = highest reading 04:00-11:00;
+    rise = peak - baseline. Days are grouped as in DAY_GROUPS.
+
+    Returns:
+        DataFrame: one row per (participant, day).
     """
     c = cgm.assign(minute=cgm["time"].dt.hour * 60 + cgm["time"].dt.minute, dow=cgm["time"].dt.day_of_week)
     base = c[c["minute"].between(*FASTING_WINDOW, inclusive="left")].groupby(["user_id", "day"])["glucose"].median()
@@ -463,10 +448,10 @@ def morning_peaks(cgm: pd.DataFrame) -> pd.DataFrame:
 
 
 def aligned_profiles(cgm: pd.DataFrame, peaks: pd.DataFrame, window=(-120, 240)) -> pd.DataFrame:
-    """
-    Re-centre the glucose curves on the time of their morning peak so that their shapes can be averaged.
-    Only spike days (rise >= SPIKE_RISE) are kept, and glucose is expressed relative to the fasting
-    baseline.
+    """(e) Glucose curves re-centred on the time of their morning peak, relative to the fasting baseline.
+
+    Only spike days (rise >= SPIKE_RISE) are kept, so that the average shape of the
+    excursion can be compared between groups of days.
     """
     sp = peaks[peaks["rise"] >= SPIKE_RISE]
     c = cgm.merge(sp[["user_id", "day", "peak_minute", "base", "group"]], on=["user_id", "day"])
@@ -476,9 +461,10 @@ def aligned_profiles(cgm: pd.DataFrame, peaks: pd.DataFrame, window=(-120, 240))
 
 
 def morning_excursion_table(peaks: pd.DataFrame, aligned: pd.DataFrame) -> pd.DataFrame:
-    """
-    Summarise the prevalence, timing and shape of morning peaks for each group of study days, including
-    a paired comparison of each participant with their own days 8-12.
+    """(e) Prevalence, timing and shape of the morning peaks for each group of study days.
+
+    Includes a paired comparison of each participant with their own days 8-12, to
+    check the test-meal hypothesis for days 1, 2, 5 and 6.
     """
     def iqr(x):
         return x.quantile(0.75) - x.quantile(0.25)
@@ -510,9 +496,7 @@ def morning_excursion_table(peaks: pd.DataFrame, aligned: pd.DataFrame) -> pd.Da
 
 
 def plot_morning_profile(aligned: pd.DataFrame):
-    """
-    Plot the average peak-aligned morning excursion for each group of study days (spike days only).
-    """
+    """(e) Average peak-aligned morning excursion for each group of study days (spike days only)."""
     prof = aligned.groupby(["group", "offset"])["rel"].agg(["mean", "sem"]).reset_index()
     fig, ax = plt.subplots(figsize=(S.COL_WIDTH * 0.62, 1.7))
     styles = {"days 5-6": (S.PALETTE[5], "-"), "days 1-2": (S.PALETTE[1], "-"),
@@ -534,9 +518,7 @@ def plot_morning_profile(aligned: pd.DataFrame):
 # ---------------------------------------------------------------------------
 
 def main():
-    """
-    Run analyses (a) to (e) in order, then print and save their tables and figures.
-    """
+    """Run analyses (a) to (e) in order; print and save their tables and figures."""
     S.apply_paper_style()
     rng = np.random.default_rng(C.RANDOM_SEED)
     cgm, participants = load_cgm(), load_participants()

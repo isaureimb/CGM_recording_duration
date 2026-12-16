@@ -1,19 +1,11 @@
-"""Check whether a small neural network (MLP) beats ridge on the gap-0 windows.
+"""Do small neural networks (MLP) beat ridge? Optional extension, gap-0 windows only.
 
-Runs the direct estimate, the calibrated direct estimate, ridge (cgm) and two MLPs
-('mlp' and 'mlp_residual', see cgm_days.neural) on the same frozen outer splits and
-the same inner folds as the main benchmark (04_train_models.py), then compares every
-model with ridge fold by fold.
-
-Writes (aggregated results only, no participant-level data)
-- results/models/mlp_metrics_per_fold.csv
-- results/models/mlp_summary_regression.csv (mean and SD over outer test folds)
-- results/models/mlp_vs_ridge.csv (paired per-fold difference with ridge)
-- results/models/mlp_hparams.csv (selected network size and weight decay per split)
+Uses the same outer splits and inner folds as 04_train_models.py and writes
+aggregated results to results/models/mlp_*.csv.
 
 Usage
-    uv run python scripts/06_neural_network.py            # gap 0, all k, 5 x 5 outer folds
-    uv run python scripts/06_neural_network.py --quick    # gap 0, all k, outer repeat 0 only
+    PYTHONPATH=. python scripts/06_neural_network.py            # all k, 5 x 5 outer folds
+    PYTHONPATH=. python scripts/06_neural_network.py --quick    # outer repeat 0 only
 """
 
 import argparse
@@ -29,9 +21,7 @@ MODELS_DIR = C.RESULTS_DIR / "models"
 
 
 def parse_args() -> argparse.Namespace:
-    """
-    Define and read the command-line options of the script.
-    """
+    """Read the command-line options (see --help)."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--quick", action="store_true", help="outer repeat 0 only (5 splits instead of 25)")
     parser.add_argument("--n-jobs", type=int, default=-1, help="parallel workers (one task per window x split)")
@@ -39,10 +29,10 @@ def parse_args() -> argparse.Namespace:
 
 
 def main():
-    """
-    Compare small neural networks with ridge and the direct baselines at gap 0, on the same outer splits
-    and inner folds as the main benchmark. Save the aggregated results and print the MAE and the paired
-    differences with ridge.
+    """Compare the MLPs with ridge and the direct baselines, save the results and print the main numbers.
+
+    Writes in results/models/: mlp_metrics_per_fold.csv, mlp_summary_regression.csv,
+    mlp_vs_ridge.csv (paired per-fold difference) and mlp_hparams.csv.
     """
     args = parse_args()
     windows = [(k, 0) for k in C.INPUT_LENGTHS]

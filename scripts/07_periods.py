@@ -1,28 +1,12 @@
 """How many days are needed per period of the day (night, morning, afternoon, evening)?
 
-For each period (see cgm_days.periods) and each input length k (gap 0), predicts the
-period's mean glucose and CV on days 8-12 with:
-- population_mean     training mean, no CGM
-- direct              the same statistic on the input days (input-period mean or CV)
-- calibrated_direct   linear regression on that single statistic
-- ridge, 'period'     ridge on the period's CGM features of the input days
-- ridge, 'period+day' ridge on the period features + the whole-day features of the same days
-on the same frozen outer splits and inner folds as the main benchmark (04_train_models.py).
-Each period uses its own eligible sample (period complete on all 12 days).
-
-Writes (aggregated results only, no participant-level data)
-- results/stats/period_sample_flow.csv
-- results/models/periods_metrics_per_fold.csv
-- results/models/periods_summary.csv           (mean and SD over outer test folds)
-- results/models/periods_vs_direct.csv         (paired per-fold difference with the direct estimate)
-- results/models/periods_vs_ridge.csv          (paired per-fold difference with ridge on 'period')
-- figures/periods_error_vs_days.{pdf,png}
-
-Requires scripts/01_prepare_data.py to have been run.
+Same models and splits as the main benchmark, on each period's own eligible sample.
+Writes results/stats/period_sample_flow.csv, results/models/periods_*.csv and
+figures/periods_error_vs_days.{pdf,png}. Requires 01_prepare_data.py.
 
 Usage
-    uv run python scripts/07_periods.py            # 4 periods x 5 k x 25 outer splits
-    uv run python scripts/07_periods.py --quick    # outer repeat 0 only
+    PYTHONPATH=. python scripts/07_periods.py            # 4 periods x 5 k x 25 outer splits
+    PYTHONPATH=. python scripts/07_periods.py --quick    # outer repeat 0 only
 """
 
 import argparse
@@ -46,9 +30,7 @@ MODEL_ORDER = ["population_mean", "direct", "calibrated_direct", "ridge (period)
 
 
 def parse_args() -> argparse.Namespace:
-    """
-    Define and read the command-line options of the script.
-    """
+    """Read the command-line options (see --help)."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--quick", action="store_true", help="outer repeat 0 only (5 splits instead of 25)")
     parser.add_argument("--n-jobs", type=int, default=-1, help="parallel workers (one task per period x k x split)")
@@ -56,24 +38,21 @@ def parse_args() -> argparse.Namespace:
 
 
 def base_specs(target: str) -> list[M.ModelSpec]:
-    """
-    Return the model specifications for the population mean, direct, calibrated direct and ridge on
-    'cgm' (which corresponds to the period features here).
-    """
+    """Population mean, direct, calibrated direct and ridge on 'cgm' (here: the period features)."""
     return [s for s in M.regression_specs(target) if (s.name, s.feature_set) in BASE_MODELS]
 
 
 def ridge_specs(target: str) -> list[M.ModelSpec]:
-    """
-    Return only the ridge specification on the 'cgm' feature set.
-    """
+    """Ridge on 'cgm' only (used with the period + whole-day features)."""
     return [s for s in M.regression_specs(target) if (s.name, s.feature_set) == ("ridge", "cgm")]
 
 
 def run_one(table, period_cols, day_cols, period, k, repeat, fold, test_ids) -> pd.DataFrame:
-    """
-    Run all models for one (period, k, outer split) and return their test-fold predictions. Ridge is run
-    with the period features alone and with the whole-day features added.
+    """Run all models for one (period, k, outer split) and return their test-fold predictions.
+
+    Ridge is run on the period features alone ('period') and with the whole-day
+    features added ('period+day'). The period is put in the target name
+    (e.g. 'night|ref_mean') so that the generic metric code groups by it.
     """
     frames = []
     runs = ((base_specs, period_cols, "period"), (ridge_specs, period_cols + day_cols, "period+day"))
@@ -89,10 +68,7 @@ def run_one(table, period_cols, day_cols, period, k, repeat, fold, test_ids) -> 
 
 
 def split_target(df: pd.DataFrame) -> pd.DataFrame:
-    """
-    Split a combined target name such as 'night|ref_mean' into period and target, and build a model
-    label that distinguishes the two ridge feature sets.
-    """
+    """Split 'period|target' back into two columns and label the two ridge variants."""
     parts = df["target"].str.split("|", n=1, expand=True)
     df = df.assign(period=parts[0], target=parts[1])
     df["model_label"] = df["model"].where(df["model"] != "ridge", "ridge (" + df["feature_set"] + ")")
@@ -100,10 +76,7 @@ def split_target(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def plot_error_vs_days(summary: pd.DataFrame):
-    """
-    Plot MAE against the number of input days, with one column per period, one row per target and one
-    line per model.
-    """
+    """MAE against the number of input days: one column per period, one row per target, one line per model."""
     targets = {"ref_mean": "mean glucose MAE (mmol/L)", "ref_cv": "CV MAE (% points)"}
     styles = {"population_mean": dict(color="0.6", linestyle=":"),
               "direct": dict(color="0.4", linestyle="--", marker="o"),
@@ -135,10 +108,7 @@ def plot_error_vs_days(summary: pd.DataFrame):
 
 
 def main():
-    """
-    Run the per-period analysis: build the period feature tables, fit all models in parallel over the
-    outer splits, then save the summaries, paired comparisons and figure.
-    """
+    """Build the period tables, fit all models in parallel over the outer splits, and save the results."""
     args = parse_args()
     cgm = load_cgm()
     eligible = P.eligible_participants(cgm)

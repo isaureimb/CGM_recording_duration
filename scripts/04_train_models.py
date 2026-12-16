@@ -1,23 +1,12 @@
-"""Benchmark every model on every input window with nested cross-validation.
+"""Benchmark of all models on every input window with nested cross-validation.
 
-Writes
-- results/predictions/regression.parquet, classification.parquet (outer-test predictions)
-- results/models/hparams.csv (selected hyper-parameters per outer split)
-- results/models/metrics_per_fold_{regression,classification}.csv
-- results/models/summary_{regression,classification}.csv (mean and SD over outer test folds)
-- results/models/permutation_importance[_summary].csv, ridge_coefficients[_summary].csv (k in {1, 7}, gap 0)
-- results/models/validation_curves.csv, learning_curves.csv, run_info.json
-- figures/models_validation_curves.{pdf,png}, figures/models_learning_curves.{pdf,png}
-
-With --start-year-sensitivity, only the start-year sensitivity analysis runs (gap 0, all k,
-all repeats; ridge on cgm+covariates and calibrated_direct, with and without start-year
-indicators) and writes results/models/sensitivity_start_year{,_per_fold}.csv; the main
-benchmark outputs are left untouched.
+Writes the out-of-fold predictions to results/predictions/, the tables to
+results/models/ and the diagnostic figures to figures/models_*.{pdf,png}.
 
 Usage
-    uv run python scripts/04_train_models.py            # full run: 22 windows x 25 outer splits
-    uv run python scripts/04_train_models.py --quick    # gap 0 only, repeat 0 only
-    uv run python scripts/04_train_models.py --start-year-sensitivity
+    PYTHONPATH=. python scripts/04_train_models.py                           # 22 windows x 25 outer splits
+    PYTHONPATH=. python scripts/04_train_models.py --quick                   # gap 0, outer repeat 0 only
+    PYTHONPATH=. python scripts/04_train_models.py --start-year-sensitivity  # sensitivity analysis only
 """
 
 import argparse
@@ -34,9 +23,7 @@ MODELS_DIR = C.RESULTS_DIR / "models"
 
 
 def parse_args() -> argparse.Namespace:
-    """
-    Define and read the command-line options of the script.
-    """
+    """Read the command-line options (see --help)."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--quick", action="store_true", help="only gap=0 windows and outer repeat 0")
     parser.add_argument("--n-jobs", type=int, default=-1, help="parallel workers (one task per window x split)")
@@ -49,10 +36,11 @@ def parse_args() -> argparse.Namespace:
 
 
 def run_benchmark(quick: bool, n_jobs: int) -> None:
-    """
-    Fit all models, then save the predictions, the selected hyper-parameters, the per-split importances
-    and ridge coefficients, and the run information. With quick=True, only gap 0 windows and the first
-    outer repeat are run.
+    """Fit all models and save the outputs of the benchmark.
+
+    Writes results/predictions/{regression,classification}.parquet and, in
+    results/models/, hparams.csv, permutation_importance.csv, ridge_coefficients.csv
+    and run_info.json. With quick=True, only gap-0 windows and outer repeat 0 are run.
     """
     windows = [(k, 0) for k in C.INPUT_LENGTHS] if quick else C.all_windows()
     repeats = [0] if quick else None
@@ -74,9 +62,10 @@ def run_benchmark(quick: bool, n_jobs: int) -> None:
 
 
 def write_summaries() -> None:
-    """
-    Turn the saved predictions and per-split importances into summary tables (per-fold metrics, their
-    mean and SD, and feature summaries). No model is refitted here.
+    """Summary tables from the saved predictions (no model is refitted).
+
+    Writes in results/models/: metrics_per_fold_*.csv, summary_*.csv (mean and SD over
+    outer test folds) and the feature summaries *_summary.csv.
     """
     for task in ("regression", "classification"):
         per_fold = M.fold_metrics(pd.read_parquet(C.PREDICTIONS_DIR / f"{task}.parquet"), task)
@@ -88,9 +77,10 @@ def write_summaries() -> None:
 
 
 def run_start_year_sensitivity(n_jobs: int) -> None:
-    """
-    Check whether adding start-year indicators changes the results of ridge and calibrated_direct (gap
-    0, all outer splits). Separate files are written, so the main benchmark outputs are not overwritten.
+    """Does adding start-year indicators change the results of ridge and calibrated direct (gap 0)?
+
+    Writes results/models/sensitivity_start_year{,_per_fold}.csv; the main benchmark
+    outputs are not touched.
     """
     windows = [(k, 0) for k in C.INPUT_LENGTHS]
     start = time.perf_counter()
@@ -104,10 +94,7 @@ def run_start_year_sensitivity(n_jobs: int) -> None:
 
 
 def main():
-    """
-    Entry point: run either the start-year sensitivity analysis alone, or the benchmark followed by the
-    summaries and diagnostic figures, depending on the options.
-    """
+    """Run the start-year sensitivity analysis alone, or the benchmark, summaries and diagnostics."""
     args = parse_args()
     if args.start_year_sensitivity:
         run_start_year_sensitivity(args.n_jobs)
