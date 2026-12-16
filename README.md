@@ -9,7 +9,9 @@ The project predicts each participant's **mean glucose** and **glucose coefficie
 
 Report: [`report/report.pdf`](report/report.pdf) (source in `report/report.tex`).
 
-![Prediction error (MAE) vs. recording length k](figures/eval_error_vs_days.png)
+<p align="center">
+  <img src="figures/eval_error_vs_days_readme.png" alt="Prediction error (MAE) vs. recording length k" width="750">
+</p>
 
 ## Setup
 

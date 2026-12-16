@@ -264,13 +264,17 @@ def regression_summary(reg: pd.DataFrame, boot: E.Bootstrap, rep: Report):
     return point, boot_df, summary
 
 
-def fig_metric_vs_days(summary: pd.DataFrame, methods, metric: str, name: str, takeaway: str):
+def fig_metric_vs_days(summary: pd.DataFrame, methods, metric: str, name: str, takeaway: str, horizontal: bool = False):
     """
     Plot a metric with its 95% CI against the input length at gap 0, one panel per target. The
     population mean does not depend on k and is drawn as a horizontal line. Return (fig, name,
     takeaway).
     """
-    fig, axes = plt.subplots(2, 1, figsize=(COL_WIDTH, 4.4), sharex=True)
+    if horizontal:
+        fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.8))
+    else:
+        fig, axes = plt.subplots(2, 1, figsize=(COL_WIDTH, 4.4), sharex=True)
+
     curve_methods = [m for m in methods if m[0] != "population_mean"]
     for ax, t in zip(axes, TARGETS):
         d = summary[(summary["target"] == t) & (summary["gap"] == 0)]
@@ -286,8 +290,14 @@ def fig_metric_vs_days(summary: pd.DataFrame, methods, metric: str, name: str, t
             ax.set_ylim(bottom=0)
         else:
             ax.axhline(0, color="black", linewidth=0.6)
-    axes[-1].set_xlabel("Input length k (days immediately before the reference period)")
-    axes[-1].set_xticks(C.INPUT_LENGTHS)
+        if horizontal:
+            ax.set_xlabel("Input length k (days)")
+            ax.set_xticks(C.INPUT_LENGTHS)
+
+    if not horizontal:
+        axes[-1].set_xlabel("Input length k (days immediately before the reference period)")
+        axes[-1].set_xticks(C.INPUT_LENGTHS)
+
     legend_below(fig, axes)
     fig.tight_layout()
     return fig, name, takeaway
@@ -317,6 +327,9 @@ def fig_error_vs_days(summary: pd.DataFrame, methods, rep: Report):
         "Bias (prediction - observed) vs number of input days (gap 0): the direct estimate under-estimates mean "
         "glucose and over-estimates CV (slow upward glucose drift and study-day 1/2/5/6 morning spikes, see "
         "stats outputs); fitted methods remove the bias."))
+    rep.figure(*fig_metric_vs_days(
+        summary, headline(methods, E.HEADLINE), "mae", "eval_error_vs_days_readme",
+        "Horizontal version for README.", horizontal=True))
 
 
 def fig_gap_curves(summary: pd.DataFrame, rep: Report):
