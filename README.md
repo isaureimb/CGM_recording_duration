@@ -26,7 +26,7 @@ pip install -e .
 
 ## Data
 
-The data are participant-level health records from the Food & You cohort. **They are not included in this repository** and must be obtained from the host lab. Place the two files at the repository root, or point `CGM_RAW_DIR` to their folder:
+The data are participant-level health records from the Food & You cohort. **They are not included in this repository** and must be downloaded from [this dataset](https://www.kaggle.com/datasets/pubreinhardt/how-many-cgm-days-are-enough). Place the two files in the `data/` folder at the repository root, or point `CGM_RAW_DIR` to their folder:
 
 | File | Content |
 |---|---|
@@ -44,7 +44,7 @@ python scripts/01_prepare_data.py          # ~20 s   cleaning, 12-day windows, t
 python scripts/02_eda.py                   # ~10 s   sample flow, cohort table, drift plots
 python scripts/03_statistical_baselines.py # ~20 s   direct estimates, ICC / D formula, sampling designs, drift mixed model
 python scripts/04_train_models.py          # ~25 min nested-CV benchmark of every model on 22 windows x 25 splits
-python scripts/05_evaluate.py              # ~20 s   error analysis, CIs, minimum-days table, classification```
+python scripts/05_evaluate.py              # ~20 s   error analysis, CIs, minimum-days table, classification`
 
 Useful options:
 - `04_train_models.py --quick` runs only gap 0 and one CV repeat (a few minutes).
@@ -53,6 +53,7 @@ Useful options:
 - `05_evaluate.py --summary PATH` saves a markdown summary of every result with exact numbers.
 
 Every random component uses seed 0, so reruns give identical numbers.
+```
 
 ## Study design
 

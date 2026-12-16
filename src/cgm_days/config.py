@@ -14,8 +14,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 RAW_DIR = Path(os.environ.get("CGM_RAW_DIR", ROOT))
-GLUCOSE_CSV = RAW_DIR / "glucose.csv"
-METADATA_CSV = RAW_DIR / "metadata.csv"
+GLUCOSE_CSV = RAW_DIR / "data" / "glucose.csv"
+METADATA_CSV = RAW_DIR / "data" / "metadata.csv"
 
 PROCESSED_DIR = ROOT / "data" / "processed"
 CGM_PARQUET = PROCESSED_DIR / "cgm_cohortB_12d.parquet"
