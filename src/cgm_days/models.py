@@ -1,28 +1,4 @@
-"""Model zoo and nested cross-validation for predicting reference-period glucose.
-
-Every model is evaluated on the frozen outer participant splits (`data.load_splits`):
-for repeat r and fold f, the test set is fold f of repeat r and the training set
-is every other fold of the same repeat. Within each outer training set,
-hyper-parameters are tuned by an inner 5-fold participant-level CV with a fixed
-seed (shared by all models of a split, so they see identical inner folds); the
-selected configuration is refitted on the whole outer training set and
-predicts the outer test fold. All preprocessing (median imputation,
-standardisation) lives inside sklearn Pipelines and is therefore fitted on
-training folds only.
-
-Tasks
-- Regression of `ref_mean` (mmol/L) and `ref_cv` (%).
-- Classification of `high_cv` = ref_cv >= the 75th percentile of ref_cv in the
-  outer *training* set (recomputed per split; the value is stored as `cutoff`).
-
-Feature sets
-- 'none':   no input (population baselines).
-- 'single': the input statistic matching the target (input mean for ref_mean,
-            input CV for ref_cv and high_cv).
-- 'cgm':    all CGM features of the input window (columns that are undefined by
-            design for the window, e.g. between-day features at k=1, are dropped).
-- 'cgm+covariates': 'cgm' plus age, sex, BMI and waist-hip ratio.
-"""
+"""Model zoo and nested cross-validation (run by scripts/04_train_models.py)."""
 
 from __future__ import annotations
 
@@ -87,40 +63,51 @@ LOGISTIC_FIXED = {"max_iter": 5000}
 # --------------------------------------------------------------------------- estimators
 
 class DirectRegressor(RegressorMixin, BaseEstimator):
-    """No-learning baseline: the prediction is the single input statistic itself."""
+    """Baseline without learning: the prediction is the input statistic itself.
+
+    With the 'single' feature set, the input mean predicts the future mean and the
+    input CV predicts the future CV (required baseline of the project guide).
+    """
 
     def fit(self, X, y=None):
+        """Nothing to learn; only stores the number of input columns."""
         self.n_features_in_ = np.shape(X)[1]
         return self
 
     def predict(self, X):
+        """Return the first (and only) input column as the prediction."""
         return np.asarray(X, dtype=float)[:, 0]
 
 
 class DirectScoreClassifier(ClassifierMixin, BaseEstimator):
-    """Rule-based baseline classifier for `high_cv` using the raw input CV as a score.
+    """Rule-based baseline for high_cv that uses the raw input CV as a score.
 
-    Trains no model weights; `fit` selects the input-CV cutoff maximizing Youden's J
-    on the training set, and `predict` outputs 1 if input CV >= cutoff (0 otherwise).
+    No weights are learned: fit only chooses the input-CV cutoff that maximises
+    Youden's J on the training participants, and predict outputs 1 if the input CV
+    is at or above that cutoff.
     """
 
     def fit(self, X, y):
+        """Choose the cutoff on the training data (youden_threshold)."""
         self.classes_ = np.unique(y)
         self.n_features_in_ = np.shape(X)[1]
         self.threshold_ = youden_threshold(np.asarray(y), self.decision_function(X))
         return self
 
     def decision_function(self, X):
+        """Score of each participant: the input CV (first column)."""
         return np.asarray(X, dtype=float)[:, 0]
 
     def predict(self, X):
+        """Hard label: 1 if the score is at or above the fitted cutoff, else 0."""
         return (self.decision_function(X) >= self.threshold_).astype(int)
 
 
 class LogTargetRegressor(RegressorMixin, BaseEstimator):
-    """tests whether predicting log(CV) performs better than predicting CV directly
+    """Wrapper that fits a regressor on y or on log(y), and returns predictions on the original scale.
 
-    `log_target` is a hyper-parameter, so the inner CV decides whether the transform helps.
+    log_target is treated as a hyper-parameter: the inner CV decides whether the
+    log transform helps (useful for the right-skewed CV).
     """
 
     def __init__(self, regressor=None, log_target: bool = False):
@@ -128,18 +115,27 @@ class LogTargetRegressor(RegressorMixin, BaseEstimator):
         self.log_target = log_target
 
     def fit(self, X, y):
+        """Fit a copy of `regressor` on y, or on log(y) if log_target is True."""
         y = np.asarray(y, dtype=float)
         self.regressor_ = clone(self.regressor).fit(X, np.log(y) if self.log_target else y)
         self.n_features_in_ = self.regressor_.n_features_in_
         return self
 
     def predict(self, X):
+        """Predict, then apply exp() if the model was fitted on log(y)."""
         pred = self.regressor_.predict(X)
         return np.exp(pred) if self.log_target else pred
 
 
 def _pipeline(model: BaseEstimator, scale: bool) -> Pipeline:
-    """Median imputation (+ standardisation for linear models) followed by `model`."""
+    """Pipeline: median imputation, then standardisation if `scale`, then `model`.
+
+    Linear models (ridge, logistic) need standardised features; tree models do not.
+    Inside the CV, these steps are fitted on training participants only.
+
+    Returns:
+        Pipeline: the full estimator.
+    """
     steps = [("impute", SimpleImputer(strategy="median"))]
     if scale:
         steps.append(("scale", StandardScaler()))
@@ -148,7 +144,7 @@ def _pipeline(model: BaseEstimator, scale: bool) -> Pipeline:
 
 @dataclass(frozen=True)
 class ModelSpec:
-    """A model family on one feature set, with its hyper-parameter grid (empty = nothing to tune)."""
+    """One model family on one feature set, with its hyper-parameter grid (empty = nothing to tune)."""
 
     name: str
     feature_set: str
@@ -157,22 +153,37 @@ class ModelSpec:
 
     @property
     def is_learned_multivariate(self) -> bool:
+        """True for models that learn from many features ('cgm' or 'cgm+covariates')."""
         return self.feature_set in ("cgm", "cgm+covariates")
 
 
 def _prefixed(grid: dict, prefix: str) -> dict:
-    """Add a prefix to every hyper-parameter name in `grid`, for use with sklearn Pipelines."""
+    """Add `prefix` to every hyper-parameter name of `grid`, as sklearn Pipelines require.
+
+    Example: {"alpha": [...]} -> {"model__regressor__alpha": [...]}.
+    """
     return {f"{prefix}{name}": values for name, values in grid.items()}
 
 
 def _regression_model(model: BaseEstimator, grid: dict, scale: bool, log_grid: list[bool]) -> tuple:
-    """Pipeline + grid for a regressor wrapped in LogTargetRegressor."""
+    """Wrap a regressor in LogTargetRegressor and a Pipeline, and build its grid.
+
+    Returns:
+        tuple: (estimator, grid) where the grid includes the log_target choice.
+    """
     estimator = _pipeline(LogTargetRegressor(model), scale)
     return estimator, _prefixed(grid, "model__regressor__") | {"model__log_target": log_grid}
 
 
 def regression_specs(target: str) -> list[ModelSpec]:
-    """Every regression model evaluated for `target` ('ref_mean' or 'ref_cv')."""
+    """All regression models of the benchmark for `target` ('ref_mean' or 'ref_cv').
+
+    Baselines (population mean, direct, calibrated direct), then ridge and LightGBM
+    on 'cgm' and 'cgm+covariates', and random forest on 'cgm' only (slowest model).
+
+    Returns:
+        list[ModelSpec]: the models to evaluate.
+    """
     log_grid = LOG_TARGET_GRID[target]
     specs = [
         ModelSpec("population_mean", "none", DummyRegressor(strategy="mean")),
@@ -190,10 +201,13 @@ def regression_specs(target: str) -> list[ModelSpec]:
 
 
 def start_year_specs(target: str) -> list[ModelSpec]:
-    """Sensitivity analysis: ridge and calibrated_direct with and without start-year indicators.
+    """Sensitivity analysis: calibrated direct and ridge, with and without start-year indicators.
 
     The models without year are the benchmark's own specs (same grids), so the
-    comparison isolates the effect of adding the year indicators.
+    comparison isolates the effect of adding the year of the recording.
+
+    Returns:
+        list[ModelSpec]: the four models.
     """
     base = [s for s in regression_specs(target)
             if (s.name, s.feature_set) in {("calibrated_direct", "single"), ("ridge", "cgm+covariates")}]
@@ -201,7 +215,15 @@ def start_year_specs(target: str) -> list[ModelSpec]:
 
 
 def classification_specs() -> list[ModelSpec]:
-    """Every classifier evaluated for `high_cv`."""
+    """All classifiers of the secondary high_cv task.
+
+    Training prevalence, direct CV score, calibrated direct (logistic regression on
+    the input CV), then logistic regression and LightGBM on 'cgm' and
+    'cgm+covariates', and random forest on 'cgm'.
+
+    Returns:
+        list[ModelSpec]: the classifiers to evaluate.
+    """
     specs = [
         ModelSpec("population_prevalence", "none", DummyClassifier(strategy="prior")),
         ModelSpec("direct_cv_score", "single", DirectScoreClassifier()),
@@ -221,10 +243,15 @@ def classification_specs() -> list[ModelSpec]:
 # --------------------------------------------------------------------------- data
 
 def load_window(k: int, gap: int) -> tuple[pd.DataFrame, list[str]]:
-    """Participant table (index user_id) with features of window (k, gap), covariates and targets.
+    """Participant table of window (k, gap): CGM features, covariates and targets.
 
-    Returns the table and the list of usable CGM feature columns (columns that are
-    entirely missing for this window length, e.g. `modd` at k=1, are dropped).
+    Reads the cached features (features.load_features), the covariates
+    (data.load_participants) and the targets (features.load_targets), all written by
+    scripts/01_prepare_data.py. CGM columns that are entirely missing for this
+    window (e.g. modd for k = 1) are dropped.
+
+    Returns:
+        tuple: (table indexed by user_id, list of usable CGM feature columns).
     """
     feats = load_features(k, gap).set_index("user_id")
     cgm_cols = [c for c in feats.columns if feats[c].notna().any()]
@@ -236,14 +263,33 @@ def load_window(k: int, gap: int) -> tuple[pd.DataFrame, list[str]]:
 
 
 def start_year_indicators(window_start: pd.Series) -> pd.DataFrame:
-    """One-hot start year of the CGM window (reference level: 2018-2019)."""
+    """One-hot indicators of the start year of the CGM window (reference level: 2018-2019).
+
+    Only used in the start-year sensitivity analysis.
+
+    Parameters:
+        window_start (Series): first day of each participant's window.
+
+    Returns:
+        DataFrame: columns YEAR_COLUMNS (0/1).
+    """
     year = window_start.dt.year
     return pd.DataFrame({col: (year == y).astype(float) for col, y in zip(YEAR_COLUMNS, START_YEARS)},
                         index=window_start.index)
 
 
 def feature_columns(feature_set: str, target: str, cgm_cols: list[str]) -> list[str]:
-    """Input columns of a feature set ('none' still passes one column; the dummy models ignore it)."""
+    """Input columns of a feature set for `target`.
+
+    'none' still passes one column (the dummy models ignore it); 'single' is the
+    input statistic matching the target; '+year' adds the start-year indicators.
+
+    Returns:
+        list[str]: column names.
+
+    Raises:
+        ValueError: for an unknown feature set.
+    """
     if feature_set.endswith(YEAR_SUFFIX):
         return feature_columns(feature_set.removesuffix(YEAR_SUFFIX), target, cgm_cols) + YEAR_COLUMNS
     if feature_set in ("none", "single"):
@@ -256,7 +302,14 @@ def feature_columns(feature_set: str, target: str, cgm_cols: list[str]) -> list[
 
 
 def high_cv_labels(train_cv: pd.Series, test_cv: pd.Series) -> tuple[float, np.ndarray, np.ndarray]:
-    """Research cutoff (training 75th percentile of ref_cv) and the resulting 0/1 labels."""
+    """Labels of the high_cv task: ref_cv at or above the 75th percentile of the training participants.
+
+    The cutoff is computed on the training participants only, then applied to both
+    sets, so the test fold does not influence it.
+
+    Returns:
+        tuple: (cutoff, training labels, test labels).
+    """
     cutoff = float(train_cv.quantile(HIGH_CV_QUANTILE))
     return cutoff, (train_cv >= cutoff).to_numpy(int), (test_cv >= cutoff).to_numpy(int)
 
@@ -264,11 +317,20 @@ def high_cv_labels(train_cv: pd.Series, test_cv: pd.Series) -> tuple[float, np.n
 # --------------------------------------------------------------------------- fitting
 
 def fit_select(spec: ModelSpec, X: pd.DataFrame, y, cv: list, scoring: str) -> tuple[BaseEstimator, dict, float]:
-    """Tune `spec` by inner CV over its grid, refit on all of X; return (model, params, inner score).
+    """Tune a model by inner CV over its grid and refit it on all of X.
 
-    Models without a grid are still cross-validated on the same inner folds, so every
-    model of a split has a comparable inner score (higher is better). The exception is
-    the direct score classifier: it outputs no probabilities, so its log-loss is NaN.
+    Models without a grid are still cross-validated on the same inner folds, so
+    every model of a split has a comparable inner score. The direct score classifier
+    has no probabilities, so its log-loss score is NaN.
+
+    Parameters:
+        spec (ModelSpec): model, feature set and grid.
+        X, y: outer-training features and target.
+        cv (list): inner folds (from inner_folds).
+        scoring (str): sklearn scoring (higher is better).
+
+    Returns:
+        tuple: (fitted model, selected hyper-parameters, best inner score).
     """
     if scoring == CLASSIFICATION_SCORING and not hasattr(spec.estimator, "predict_proba"):
         return clone(spec.estimator).fit(X, y), {}, np.nan
@@ -279,7 +341,7 @@ def fit_select(spec: ModelSpec, X: pd.DataFrame, y, cv: list, scoring: str) -> t
 
 
 def _clean_params(params: dict) -> str:
-    """JSON string of selected hyper-parameters with pipeline prefixes removed."""
+    """Selected hyper-parameters as a JSON string, with the pipeline prefixes removed."""
     out = {}
     for name, value in params.items():
         short = name.removeprefix("model__").removeprefix("regressor__")
@@ -288,24 +350,29 @@ def _clean_params(params: dict) -> str:
 
 
 def classifier_scores(model: BaseEstimator, X: pd.DataFrame) -> np.ndarray:
-    """Positive-class probability, or the decision score for non-probabilistic models."""
+    """Probability of the positive class, or the decision score for non-probabilistic models."""
     if hasattr(model, "predict_proba"):
         return model.predict_proba(X)[:, 1]
     return model.decision_function(X)
 
 
 def youden_threshold(y: np.ndarray, score: np.ndarray) -> float:
-    """Score threshold maximising Youden's J (sensitivity + specificity - 1); ties -> highest threshold."""
+    """Score threshold that maximises Youden's J (sensitivity + specificity - 1).
+
+    Ties go to the highest threshold.
+    """
     fpr, tpr, thresholds = roc_curve(y, score)
     return float(thresholds[int(np.argmax(tpr - fpr))])
 
 
 def training_threshold(model: BaseEstimator, X: pd.DataFrame, y: np.ndarray, cv: list) -> float:
-    """Hard-label threshold chosen on training data only.
+    """Threshold for hard labels, chosen on training data only.
 
-    Uses inner-CV out-of-fold scores of the selected configuration (for the
-    no-learning direct score these equal the in-sample scores), so that the
-    threshold of flexible models is not tuned on over-fitted training scores.
+    Uses inner-CV out-of-fold scores of the selected model, so the threshold of
+    flexible models is not chosen on over-fitted training scores.
+
+    Returns:
+        float: the threshold.
     """
     method = "predict_proba" if hasattr(model, "predict_proba") else "decision_function"
     oof = cross_val_predict(clone(model), X, y, cv=cv, method=method)
@@ -313,7 +380,11 @@ def training_threshold(model: BaseEstimator, X: pd.DataFrame, y: np.ndarray, cv:
 
 
 def regression_importance(model: BaseEstimator, X: pd.DataFrame, y: pd.Series) -> pd.DataFrame:
-    """Permutation importance on the outer test fold: increase in MAE when a feature is shuffled."""
+    """Permutation importance on the outer test fold: increase in MAE when one feature is shuffled.
+
+    Returns:
+        DataFrame: feature, importance (mean over repeats) and importance_sd.
+    """
     result = permutation_importance(model, X, y, scoring=REGRESSION_SCORING, n_repeats=N_PERMUTATION_REPEATS,
                                     random_state=SEED, n_jobs=1)
     return pd.DataFrame({"feature": X.columns, "importance": result.importances_mean,
@@ -321,12 +392,14 @@ def regression_importance(model: BaseEstimator, X: pd.DataFrame, y: pd.Series) -
 
 
 def ridge_coefficients(model: Pipeline, columns: list[str]) -> pd.DataFrame:
-    """Ridge coefficients per standard deviation of each feature, in target units.
+    """Ridge coefficients per SD of each feature, in target units.
 
-    With log_target=True the raw coefficients are in log units; they are converted
-    to approximate target units by linearising exp() at the intercept (the mean of
-    log y over the training set, since features are standardised), so that splits
-    with and without the transform can be averaged. Raw values are kept as well.
+    Features are standardised, so coefficients are comparable. With log_target, the
+    coefficients are in log units and are converted approximately by multiplying by
+    exp(intercept); the raw values are kept too.
+
+    Returns:
+        DataFrame: feature, coefficient, coefficient_raw and log_target.
     """
     wrapper = model.named_steps["model"]
     raw = wrapper.regressor_.coef_
@@ -339,7 +412,7 @@ def ridge_coefficients(model: Pipeline, columns: list[str]) -> pd.DataFrame:
 
 @dataclass
 class SplitResult:
-    """Long tables produced by one outer split (concatenated across splits by `run_benchmark`)."""
+    """Tables produced by one outer split; run_benchmark concatenates them over all splits."""
 
     regression: list = field(default_factory=list)
     classification: list = field(default_factory=list)
@@ -349,7 +422,18 @@ class SplitResult:
 
 
 def inner_folds(n: int, y_strata: np.ndarray | None = None) -> list:
-    """Fixed-seed inner CV folds over the outer-training participants (stratified for classification)."""
+    """Inner CV folds over the outer-training participants, with a fixed seed.
+
+    Stratified on the labels for classification. The same folds are used by every
+    model of a split.
+
+    Parameters:
+        n (int): number of outer-training participants.
+        y_strata (ndarray, optional): labels to stratify on.
+
+    Returns:
+        list: (train_index, validation_index) pairs.
+    """
     if y_strata is None:
         return list(KFold(N_INNER_FOLDS, shuffle=True, random_state=SEED).split(np.zeros(n)))
     return list(StratifiedKFold(N_INNER_FOLDS, shuffle=True, random_state=SEED).split(np.zeros(n), y_strata))
@@ -357,6 +441,7 @@ def inner_folds(n: int, y_strata: np.ndarray | None = None) -> list:
 
 def _hparam_row(task: str, target: str, spec: ModelSpec, keys: dict, params: dict, score: float,
                 seconds: float) -> dict:
+    """One row of the hyper-parameter table: selected parameters, inner score and fit time."""
     return {"task": task, "target": target, "model": spec.name, "feature_set": spec.feature_set, **keys,
             "params": _clean_params(params), "inner_score": score, "fit_seconds": seconds}
 
@@ -365,6 +450,11 @@ SpecsFn = Callable[[str], list[ModelSpec]]
 
 
 def _run_regression(train, test, cgm_cols, keys, with_importance, specs_fn: SpecsFn, out: SplitResult) -> None:
+    """Fit and evaluate every regression model of one outer split, for both targets.
+
+    Stores the test predictions and the selected hyper-parameters in `out`, plus the
+    permutation importances and ridge coefficients if `with_importance`.
+    """
     folds = inner_folds(len(train))
     for target in REGRESSION_TARGETS:
         for spec in specs_fn(target):
@@ -384,6 +474,11 @@ def _run_regression(train, test, cgm_cols, keys, with_importance, specs_fn: Spec
 
 
 def _run_classification(train, test, cgm_cols, keys, out: SplitResult) -> None:
+    """Fit and evaluate every classifier of the high_cv task on one outer split.
+
+    The high-CV cutoff and the label threshold are chosen on the training
+    participants only. Results are stored in `out`.
+    """
     cutoff, y_train, y_test = high_cv_labels(train["ref_cv"], test["ref_cv"])
     folds = inner_folds(len(train), y_train)
     target = CLASSIFICATION_TARGET
@@ -405,10 +500,20 @@ def _run_classification(train, test, cgm_cols, keys, out: SplitResult) -> None:
 def run_split(table: pd.DataFrame, cgm_cols: list[str], k: int, gap: int, repeat: int, fold: int,
               test_ids: np.ndarray, with_importance: bool = False, specs_fn: SpecsFn = regression_specs,
               with_classification: bool = True) -> SplitResult:
-    """Fit every model on the outer-training participants of (repeat, fold) and predict the test fold.
+    """Fit every model on the training participants of one outer split and predict its test fold.
 
-    `specs_fn(target)` lists the regression models (default: the full benchmark);
-    `with_classification` toggles the high_cv classifiers.
+    Parameters:
+        table (DataFrame): output of load_window for window (k, gap).
+        cgm_cols (list[str]): usable CGM feature columns.
+        k, gap (int): input window.
+        repeat, fold (int): outer split.
+        test_ids (ndarray): participants of the test fold.
+        with_importance (bool): also compute importances and coefficients.
+        specs_fn (callable): target -> list of regression models (default: full benchmark).
+        with_classification (bool): also run the high_cv classifiers.
+
+    Returns:
+        SplitResult: predictions and diagnostics of this split.
     """
     is_test = table.index.isin(test_ids)
     train, test = table[~is_test], table[is_test]
@@ -423,7 +528,11 @@ def run_split(table: pd.DataFrame, cgm_cols: list[str], k: int, gap: int, repeat
 # --------------------------------------------------------------------------- full benchmark
 
 def outer_splits(repeats: list[int] | None = None) -> list[tuple[int, int, np.ndarray]]:
-    """(repeat, fold, test user_ids) for the frozen outer splits."""
+    """The frozen outer splits (data/processed/splits.parquet) as (repeat, fold, test user_ids).
+
+    Parameters:
+        repeats (list[int], optional): keep only these repeats.
+    """
     splits = load_splits()
     if repeats is not None:
         splits = splits[splits["repeat"].isin(repeats)]
@@ -437,6 +546,7 @@ CLASSIFICATION_COLUMNS = ["user_id", "target", "model", "feature_set", "k", "gap
 
 
 def _concat(frames: list, columns: list[str] | None = None) -> pd.DataFrame:
+    """Concatenate a list of tables (an empty table with `columns` if the list is empty)."""
     df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=columns)
     return df[columns] if columns else df
 
@@ -444,11 +554,23 @@ def _concat(frames: list, columns: list[str] | None = None) -> pd.DataFrame:
 def run_benchmark(windows: list[tuple[int, int]], repeats: list[int] | None = None, n_jobs: int = -1,
                   verbose: int = 5, specs_fn: SpecsFn = regression_specs, with_classification: bool = True,
                   with_importance: bool = True) -> dict[str, pd.DataFrame]:
-    """Run the models on every (window, outer split); one joblib task per (window, split).
+    """Run all models on every window and outer split, in parallel (one task per window x split).
 
-    Returns long tables: 'regression', 'classification' (prediction schemas),
-    'hparams', 'importance' and 'coefficients'. Importances are computed only for
-    IMPORTANCE_WINDOWS (and only if `with_importance`).
+    Importances are only computed for IMPORTANCE_WINDOWS. The caller
+    (scripts/04_train_models.py) saves the returned tables.
+
+    Parameters:
+        windows (list[tuple[int, int]]): (k, gap) windows to evaluate.
+        repeats (list[int], optional): outer repeats to use (default: all).
+        n_jobs (int): number of parallel processes (-1 = all cores).
+        verbose (int): joblib verbosity.
+        specs_fn (callable): target -> list of regression models.
+        with_classification (bool): also run the high_cv task.
+        with_importance (bool): compute importances and ridge coefficients.
+
+    Returns:
+        dict: long tables 'regression', 'classification' (out-of-fold predictions),
+        'hparams', 'importance' and 'coefficients'.
     """
     from joblib import Parallel, delayed
 
@@ -468,7 +590,7 @@ def run_benchmark(windows: list[tuple[int, int]], repeats: list[int] | None = No
 
 
 def _set_dtypes(out: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
-    """Enforce the output schema dtypes shared with the evaluation code."""
+    """Set the column types of the output tables, as expected by the evaluation code."""
     ints = ["user_id", "k", "gap", "repeat", "fold"]
     for name in ("regression", "classification"):
         df = out[name]
@@ -489,6 +611,7 @@ FOLD_KEYS = GROUP_KEYS + ["repeat", "fold"]
 
 
 def _regression_fold_metrics(df: pd.DataFrame) -> pd.Series:
+    """MAE, RMSE, bias and R^2 of the predictions of one test fold."""
     err = df["y_pred"] - df["y_true"]
     return pd.Series({"mae": mean_absolute_error(df["y_true"], df["y_pred"]),
                       "rmse": root_mean_squared_error(df["y_true"], df["y_pred"]),
@@ -497,6 +620,7 @@ def _regression_fold_metrics(df: pd.DataFrame) -> pd.Series:
 
 
 def _classification_fold_metrics(df: pd.DataFrame) -> pd.Series:
+    """ROC-AUC, PR-AUC, Brier score, balanced accuracy, sensitivity and specificity of one test fold."""
     y, score, pred = df["y_true"], df["y_prob"], df["y_pred"]
     is_prob = bool(df["is_probability"].iloc[0])
     return pd.Series({"roc_auc": roc_auc_score(y, score),
@@ -508,13 +632,22 @@ def _classification_fold_metrics(df: pd.DataFrame) -> pd.Series:
 
 
 def fold_metrics(predictions: pd.DataFrame, task: str) -> pd.DataFrame:
-    """One row of test-fold metrics per (target, model, feature_set, k, gap, repeat, fold)."""
+    """Test-fold metrics: one row per (target, model, feature_set, k, gap, repeat, fold).
+
+    Parameters:
+        predictions (DataFrame): output table of run_benchmark.
+        task (str): "regression" or "classification".
+    """
     func = _regression_fold_metrics if task == "regression" else _classification_fold_metrics
     return predictions.groupby(FOLD_KEYS, sort=True).apply(func, include_groups=False).reset_index()
 
 
 def summarise(per_fold: pd.DataFrame) -> pd.DataFrame:
-    """Mean and SD of each metric across the outer test folds, per model/feature_set/target/window."""
+    """Mean and SD of each metric over the outer test folds, per target, method and window.
+
+    Returns:
+        DataFrame: <metric>_mean, <metric>_std and n_folds.
+    """
     metrics = [c for c in per_fold.columns if c not in FOLD_KEYS]
     agg = per_fold.groupby(GROUP_KEYS, sort=True)[metrics].agg(["mean", "std"])
     agg.columns = [f"{m}_{s}" for m, s in agg.columns]
@@ -523,9 +656,13 @@ def summarise(per_fold: pd.DataFrame) -> pd.DataFrame:
 
 
 def summarise_by_feature(per_split: pd.DataFrame, value: str) -> pd.DataFrame:
-    """Mean and SD of a per-split feature quantity (importance or coefficient), ranked within each model.
+    """Mean and SD over splits of a per-feature quantity (importance or coefficient), with a rank.
 
     Rank 1 = largest mean absolute value within (target, model, feature_set, window).
+
+    Parameters:
+        per_split (DataFrame): importance or coefficients table of run_benchmark.
+        value (str): column to summarise.
     """
     agg = (per_split.groupby(GROUP_KEYS + ["feature"], sort=True)[value]
            .agg(["mean", "std", "count"]).add_prefix(f"{value}_").reset_index())
@@ -535,10 +672,12 @@ def summarise_by_feature(per_split: pd.DataFrame, value: str) -> pd.DataFrame:
 
 
 def paired_comparison(per_fold: pd.DataFrame, metric: str = "mae") -> pd.DataFrame:
-    """Compare each '<fs>+year' feature set with its '<fs>' counterpart, paired over outer folds.
+    """Compare each '<feature set>+year' model with the same model without year, fold by fold.
 
-    One row per (target, model, k, gap): mean and SD over folds of the metric
-    without and with year, and of the per-fold difference (with - without).
+    Returns:
+        DataFrame: one row per (target, model, feature set, k, gap) with the mean and SD
+        of the metric without and with year, of the per-fold difference
+        (with - without), and the share of folds where adding the year helps.
     """
     keys = ["target", "model", "k", "gap", "repeat", "fold"]
     with_year = per_fold[per_fold["feature_set"].str.endswith(YEAR_SUFFIX)]

@@ -1,19 +1,4 @@
-"""Small multilayer perceptrons (MLP) added to the regression benchmark.
-
-Two networks, both on the 'cgm' feature set and tuned by the same inner CV as the
-other models (`models.fit_select`):
-
-- 'mlp':          predicts the reference target directly.
-- 'mlp_residual': predicts the correction to the direct estimate
-                  (target - input mean, or target - input CV) and adds it back.
-                  It starts from the best simple method and only has to learn what
-                  improves it, which suits a small sample.
-
-Both are kept small and strongly regularised (few hundred training participants):
-weight decay (`alpha`), early stopping on an internal 15 % hold-out of the
-training participants, and standardised inputs and targets. All preprocessing
-lives inside the pipeline, so it is fitted on training folds only.
-"""
+"""Small MLPs added to the regression benchmark (run by scripts/06_neural_network.py)."""
 
 from __future__ import annotations
 
@@ -48,23 +33,25 @@ REFERENCE_MODELS = {("direct", "single"), ("calibrated_direct", "single"), ("rid
 
 
 class QuietMLPRegressor(MLPRegressor):
-    """MLPRegressor that does not flood the log with convergence warnings.
+    """sklearn MLPRegressor that hides convergence warnings.
 
-    Early stopping usually ends training before max_iter; the remaining warnings
-    (thousands across the benchmark) carry no information here.
+    Early stopping usually ends training; the remaining warnings (thousands across
+    the benchmark) carry no information here.
     """
 
     def fit(self, X, y):
+        """Fit the network with ConvergenceWarning silenced."""
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", ConvergenceWarning)
             return super().fit(X, y)
 
 
 class ResidualRegressor(RegressorMixin, BaseEstimator):
-    """Fit `regressor` on (y - X[base_feature]) and add X[base_feature] back at prediction time.
+    """Fit `regressor` on y - X[base_feature], then add X[base_feature] back when predicting.
 
-    `base_feature` is the direct estimate ('mean' or 'cv'); X must be a DataFrame.
-    If the regressor learns nothing useful, the prediction falls back to the direct estimate.
+    base_feature is the direct estimate ('mean' or 'cv'). The model starts from the
+    direct estimate and only learns a correction; if it learns nothing useful, it
+    falls back to the direct estimate. X must be a DataFrame.
     """
 
     def __init__(self, regressor=None, base_feature: str = "mean"):
@@ -72,28 +59,46 @@ class ResidualRegressor(RegressorMixin, BaseEstimator):
         self.base_feature = base_feature
 
     def _base(self, X) -> np.ndarray:
+        """Values of the base feature column of X (raises TypeError if X is not a DataFrame)."""
         if not isinstance(X, pd.DataFrame):
             raise TypeError("ResidualRegressor needs a DataFrame to find the base feature column")
         return X[self.base_feature].to_numpy(float)
 
     def fit(self, X, y):
+        """Fit a copy of `regressor` on the residual y - base."""
         y = np.asarray(y, dtype=float)
         self.regressor_ = clone(self.regressor).fit(X, y - self._base(X))
         self.n_features_in_ = np.shape(X)[1]
         return self
 
     def predict(self, X):
+        """Prediction = base feature + predicted residual."""
         return self._base(X) + self.regressor_.predict(X)
 
 
 def mlp_pipeline() -> BaseEstimator:
-    """Median imputation + standardised inputs + MLP on a standardised target."""
+    """Median imputation, standardised inputs and an MLP trained on a standardised target.
+
+    Settings that are not tuned are in MLP_FIXED (adam, early stopping on 15% of the
+    training participants, fixed seed).
+
+    Returns:
+        Pipeline: the full estimator.
+    """
     network = TransformedTargetRegressor(regressor=QuietMLPRegressor(**MLP_FIXED), transformer=StandardScaler())
     return _pipeline(network, scale=True)
 
 
 def mlp_specs(target: str) -> list[ModelSpec]:
-    """Reference models (direct, calibrated direct, ridge on cgm) + the two MLPs, for `target`."""
+    """Models of the neural-network experiment for `target`.
+
+    The reference models (direct, calibrated direct, ridge on 'cgm') and the two
+    MLPs, with the grid MLP_GRID (network size and weight decay alpha). Passed to
+    models.run_benchmark as specs_fn.
+
+    Returns:
+        list[ModelSpec]: the models to evaluate.
+    """
     reference = [s for s in regression_specs(target) if (s.name, s.feature_set) in REFERENCE_MODELS]
     grid = _prefixed(MLP_GRID, "model__regressor__")
     return reference + [
@@ -105,11 +110,18 @@ def mlp_specs(target: str) -> list[ModelSpec]:
 
 def compare_to_reference(per_fold: pd.DataFrame, reference: tuple[str, str] = ("ridge", "cgm"),
                          metric: str = "mae") -> pd.DataFrame:
-    """Each model vs the reference model, paired over the same outer test folds.
+    """Compare each model with a reference model (default ridge on 'cgm'), fold by fold.
 
-    One row per (target, model, feature_set, k, gap): mean metric of the model and of
-    the reference, mean and SD of the per-fold difference (model - reference; < 0 =
-    model better), and the share of folds where the model is better.
+    Parameters:
+        per_fold (DataFrame): output of models.fold_metrics.
+        reference (tuple[str, str]): (model, feature_set) of the reference.
+        metric (str): metric to compare (default MAE).
+
+    Returns:
+        DataFrame: one row per (target, model, feature_set, k, gap) with the mean metric
+        of the model and of the reference, the mean and SD of the per-fold difference
+        (model - reference; < 0 = model better) and the share of folds where the
+        model is better.
     """
     ref_name, ref_fs = reference
     keys = [c for c in FOLD_KEYS if c not in ("model", "feature_set")]

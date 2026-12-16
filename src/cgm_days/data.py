@@ -1,4 +1,4 @@
-"""Load raw CGM data, clean it and extract the 12-day analysis window per participant."""
+"""Load and clean the raw CGM data and extract each participant's 12-day window."""
 
 import numpy as np
 import pandas as pd
@@ -7,9 +7,16 @@ from . import config as C
 
 
 def load_raw_glucose() -> pd.DataFrame:
-    """Raw readings with UTC timestamps.
+    """Read the raw glucose readings from glucose.csv (in config.RAW_DIR).
 
-    Midnight readings are stored as bare dates ("2018-11-27"), hence ISO8601 parsing.
+    Columns: read_at (timestamp), user_id (participant key) and val (glucose in
+    mmol/L). Timestamps are stored in UTC and parsed with the ISO8601 format,
+    because readings taken exactly at midnight are stored as a bare date
+    ("2018-11-27"). Rows are sorted by participant and time, which
+    clean_readings and bin_readings rely on.
+
+    Returns:
+        DataFrame: one row per raw reading, read_at as a UTC-aware timestamp.
     """
     g = pd.read_csv(C.GLUCOSE_CSV)
     g["read_at"] = pd.to_datetime(g["read_at"], format="ISO8601", utc=True)
@@ -17,14 +24,32 @@ def load_raw_glucose() -> pd.DataFrame:
 
 
 def load_metadata() -> pd.DataFrame:
+    """Read metadata.csv (in config.RAW_DIR): one row per participant.
+
+    Contains the participant id (joined to glucose user_id), the cohort and the
+    questionnaire fields. It holds sensitive information (birth date, etc.):
+    only derived covariates are kept, in build_participants.
+
+    Returns:
+        DataFrame: the raw metadata table.
+    """
     return pd.read_csv(C.METADATA_CSV)
 
 
 def clean_readings(g: pd.DataFrame) -> pd.DataFrame:
-    """Drop values outside the sensor range and flat-line artefacts.
+    """Remove readings outside the sensor range and flat-line artefacts.
 
-    Runs of >= FLAT_RUN_MIN identical consecutive readings (3-5 h constant to
-    0.01 mmol/L) are not physiological and are treated as missing.
+    A reading is dropped if its value is outside config.GLUCOSE_RANGE, or if it
+    belongs to a run of at least config.FLAT_RUN_MIN (12, about 3 h) identical
+    consecutive values of the same participant: real glucose is never constant to
+    0.01 mmol/L for hours. Dropped readings become missing bins, they are not filled.
+
+    Parameters:
+        g (DataFrame): raw readings sorted by user_id and read_at
+            (output of load_raw_glucose).
+
+    Returns:
+        DataFrame: the rows of `g` that are kept.
     """
     lo, hi = C.GLUCOSE_RANGE
     new_run = (g["val"] != g["val"].shift()) | (g["user_id"] != g["user_id"].shift())
@@ -34,13 +59,22 @@ def clean_readings(g: pd.DataFrame) -> pd.DataFrame:
 
 
 def bin_readings(g: pd.DataFrame) -> pd.DataFrame:
-    """Assign readings to 15-min bins and convert bin times to Swiss local time.
+    """Put the readings on a regular 15-min grid and convert the times to Swiss local time.
 
-    Bins are built on the UTC grid (no daylight-saving ambiguity). Readings
-    whose interval jitters (e.g. 16 min then 14 min) can land in the same bin
-    and leave the next one empty, so a reading arriving >= BIN_SHIFT_MIN after
-    the previous one in an occupied bin moves to the next bin. Readings closer
-    than that (overlapping sensors) are averaged.
+    Bins are built on the UTC grid, so daylight-saving changes cause no ambiguity.
+    Because the sensor interval jitters (e.g. 16 min then 14 min), two readings can
+    fall into the same bin and leave the next one empty: a reading that arrives at
+    least config.BIN_SHIFT_MIN (10 min) after the previous one in the same bin is
+    moved to the next bin. Readings that remain together (e.g. two overlapping
+    sensors) are averaged.
+
+    Parameters:
+        g (DataFrame): cleaned readings sorted by user_id and read_at
+            (output of clean_readings).
+
+    Returns:
+        DataFrame: columns user_id, time (bin start, Europe/Zurich) and glucose,
+        one row per filled bin.
     """
     g = g.assign(bin=g["read_at"].dt.floor(C.BIN))
     same_user = g["user_id"] == g["user_id"].shift()
@@ -53,18 +87,34 @@ def bin_readings(g: pd.DataFrame) -> pd.DataFrame:
 
 
 def local_date(time: pd.Series) -> pd.Series:
-    """Calendar date in local time, as a naive midnight timestamp."""
+    """Calendar date in local time, as a timestamp at midnight without time zone.
+
+    The time zone is removed while keeping the local clock time, then the time is
+    set to 00:00. Used to define days in Swiss local time.
+
+    Parameters:
+        time (Series): time-zone-aware timestamps (Europe/Zurich).
+
+    Returns:
+        Series: local dates as naive midnight timestamps.
+    """
     return time.dt.tz_localize(None).dt.normalize()
 
 
 def first_complete_run(binned: pd.DataFrame, n_days: int = C.N_DAYS) -> pd.DataFrame:
-    """Find, for each participant, the start of the first run of `n_days` consecutive complete days.
+    """Find, for each participant, the first date of a run of `n_days` consecutive complete days.
 
-    A day is "complete" when at least MIN_BIN_COVERAGE (75%) of its BINS_PER_DAY (96)
-    15-min bins contain a reading. 
+    A day is complete when at least config.MIN_BIN_COVERAGE (75%) of its
+    config.BINS_PER_DAY (96) bins contain a reading. Participants without such a
+    run do not appear in the output: this is the eligibility rule of the study.
+
+    Parameters:
+        binned (DataFrame): output of bin_readings.
+        n_days (int): required number of consecutive complete days (default 12).
 
     Returns:
-        DataFrame: Columns user_id and start, one row per eligible participant.
+        DataFrame: columns user_id and start (local date of study day 1), one row per
+        eligible participant.
     """
     binned = binned.assign(date=local_date(binned["time"]))
     n_bins = binned.groupby(["user_id", "date"]).size()
@@ -77,10 +127,16 @@ def first_complete_run(binned: pd.DataFrame, n_days: int = C.N_DAYS) -> pd.DataF
 
 
 def build_cgm_window() -> pd.DataFrame:
-    """Build the analysis CGM table: 12 complete days per eligible cohort B participant.
+    """Build the analysis CGM table: 12 complete days for each eligible Cohort B participant.
+
+    Reads glucose.csv and metadata.csv, keeps Cohort B, applies clean_readings and
+    bin_readings, then keeps the first run of 12 complete days (first_complete_run)
+    and numbers its days 1 to 12. Readings outside this run are dropped.
+    scripts/01_prepare_data.py saves the result to config.CGM_PARQUET.
 
     Returns:
-        DataFrame: Long table with columns user_id, time, glucose and day
+        DataFrame: long table with columns user_id, time (Europe/Zurich), glucose
+        (mmol/L) and day (1-12), sorted by participant and time.
     """
     meta = load_metadata()
     ids = meta.loc[meta["cohort"] == C.COHORT, "id"]
@@ -95,13 +151,20 @@ def build_cgm_window() -> pd.DataFrame:
 
 
 def build_participants(cgm: pd.DataFrame) -> pd.DataFrame:
-    """Build participant-level covariates for the eligible sample.
+    """Build the participant-level covariates of the eligible sample (one row per participant).
 
-    Derives age, BMI, sex, waist-to-hip ratio and the weekday of day 1 from the
-    metadata. 
+    Reads metadata.csv and derives age at the start of the window (from birthdate),
+    BMI (weight / height^2), sex (is_female), waist-to-hip ratio and the weekday of
+    day 1; a few questionnaire fields are kept as they are. The raw birth date is not
+    returned. scripts/01_prepare_data.py saves the result to config.PARTICIPANTS_PARQUET.
+
+    Parameters:
+        cgm (DataFrame): output of build_cgm_window; defines the eligible
+            participants and the first day of each window.
 
     Returns:
-        DataFrame: One row per eligible participant with the columns listed in `keep`
+        DataFrame: one row per participant with the columns listed in `keep`.
+        window_start is a date: it must not appear in published outputs.
     """
     meta = load_metadata().rename(columns={"id": "user_id"})
     meta = meta[meta["user_id"].isin(cgm["user_id"].unique())].copy()
@@ -121,11 +184,23 @@ def build_participants(cgm: pd.DataFrame) -> pd.DataFrame:
 
 def make_splits(user_ids: np.ndarray, n_folds: int = C.N_FOLDS, n_repeats: int = C.N_REPEATS,
                 seed: int = C.RANDOM_SEED) -> pd.DataFrame:
-    """Repeated K-fold assignment of participants to outer test folds.
+    """Assign participants to the outer test folds of a repeated K-fold cross-validation.
 
-    Every analysis uses this one frozen table, so all methods are compared on
-    identical participant splits. Within each outer training set, models tune
-    hyper-parameters with an inner participant-level CV.
+    For each of `n_repeats` repeats, participants are shuffled with a fixed seed and
+    split into `n_folds` folds, so each participant is in exactly one test fold per
+    repeat. scripts/01_prepare_data.py saves this table once to
+    config.SPLITS_PARQUET, and every analysis uses it: all methods are compared on
+    identical participant splits. Hyper-parameters are tuned by an inner CV inside
+    each outer training set (see models.py).
+
+    Parameters:
+        user_ids (array): ids of the eligible participants.
+        n_folds (int): number of folds per repeat (default 5).
+        n_repeats (int): number of repeats (default 5).
+        seed (int): random seed (default config.RANDOM_SEED).
+
+    Returns:
+        DataFrame: columns user_id, repeat and fold.
     """
     rng = np.random.default_rng(seed)
     user_ids = np.sort(np.asarray(user_ids))
@@ -138,12 +213,27 @@ def make_splits(user_ids: np.ndarray, n_folds: int = C.N_FOLDS, n_repeats: int =
 
 
 def load_cgm() -> pd.DataFrame:
+    """Read the 12-day CGM table (config.CGM_PARQUET) written by scripts/01_prepare_data.py.
+
+    Returns:
+        DataFrame: output of build_cgm_window.
+    """
     return pd.read_parquet(C.CGM_PARQUET)
 
 
 def load_participants() -> pd.DataFrame:
+    """Read the covariate table (config.PARTICIPANTS_PARQUET) written by scripts/01_prepare_data.py.
+
+    Returns:
+        DataFrame: output of build_participants.
+    """
     return pd.read_parquet(C.PARTICIPANTS_PARQUET)
 
 
 def load_splits() -> pd.DataFrame:
+    """Read the frozen outer splits (config.SPLITS_PARQUET) written by scripts/01_prepare_data.py.
+
+    Returns:
+        DataFrame: output of make_splits.
+    """
     return pd.read_parquet(C.SPLITS_PARQUET)

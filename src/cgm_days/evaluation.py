@@ -1,23 +1,4 @@
-"""Evaluation of out-of-fold predictions: metrics, participant bootstrap, error analysis, shared style.
-
-Conventions
------------
-- A *method* is a (model, feature_set) pair; `method_key` gives its string id and
-  `method_style` its label, colour, marker and line style. Every `eval_` figure
-  takes its styling from here so that a method looks the same everywhere.
-- Errors are ``y_pred - y_true``: a positive bias means over-estimation.
-- Each participant is predicted once per outer repeat. Pooled metrics use all
-  rows of all repeats (i.e. they average over the 5 repeats); per-participant
-  analyses first average a participant's errors over repeats.
-- Uncertainty comes from resampling whole participants (all their repeats
-  together). One resampling plan (`Bootstrap`: how often each participant is
-  drawn in each replicate, from `stats.bootstrap_indices`) is shared by every
-  method and window, so bootstrap replicates are *paired*: differences
-  between methods, or between input lengths, are computed replicate-wise.
-- Regression metrics are functions of nine per-participant sums (`MOMENTS`), so a
-  bootstrap replicate is a single matrix product; ranking metrics (ROC/PR AUC)
-  are computed with sample weights in a vectorised tie-aware implementation.
-"""
+"""Evaluation of out-of-fold predictions: metrics, participant bootstrap and figures."""
 
 from dataclasses import dataclass
 
@@ -85,37 +66,56 @@ METHOD_COLS = ["model", "feature_set"]
 
 
 def method_key(model: str, feature_set: str) -> str:
-    """String id of a method, e.g. 'ridge|cgm'."""
+    """String id of a method (model, feature set), e.g. 'ridge|cgm'."""
     return f"{model}|{feature_set}"
 
 
 def method_label(model: str, feature_set: str) -> str:
-    """Human-readable method name, e.g. 'Ridge (CGM+cov.)'."""
+    """Readable name of a method for figures and tables, e.g. 'Ridge (CGM+cov.)'."""
     fs = FEATURE_SET_LABELS.get(feature_set, feature_set)
     return f"{MODEL_LABELS.get(model, model)} ({fs})" if fs else MODEL_LABELS.get(model, model)
 
 
 def method_style(model: str, feature_set: str) -> dict:
-    """Matplotlib kwargs (label, color, marker, linestyle) for a method."""
+    """Matplotlib style of a method: label, colour, marker and line style.
+
+    Gives each method the same appearance in every figure (colours in MODEL_COLORS,
+    line style by feature set).
+
+    Returns:
+        dict: keyword arguments for ax.plot.
+    """
     return {"label": method_label(model, feature_set), "color": MODEL_COLORS.get(model, "#000000"),
             "marker": MODEL_MARKERS.get(model, "o"), "linestyle": FEATURE_SET_LINESTYLES.get(feature_set, "-")}
 
 
 def method_sort_key(model: str, feature_set: str) -> tuple:
-    """Canonical ordering of methods (baselines first, then learned models)."""
+    """Sort key that puts baselines first, then learned models (MODEL_ORDER, FEATURE_SET_ORDER)."""
     mi = MODEL_ORDER.index(model) if model in MODEL_ORDER else len(MODEL_ORDER)
     fi = FEATURE_SET_ORDER.index(feature_set) if feature_set in FEATURE_SET_ORDER else len(FEATURE_SET_ORDER)
     return mi, fi, model, feature_set
 
 
 def sorted_methods(df: pd.DataFrame) -> list[tuple[str, str]]:
-    """Distinct (model, feature_set) pairs of `df` in canonical order."""
+    """Distinct (model, feature_set) pairs present in `df`, in the canonical order.
+
+    Parameters:
+        df (DataFrame): table with columns model and feature_set.
+
+    Returns:
+        list[tuple[str, str]]: the methods, baselines first.
+    """
     pairs = df[METHOD_COLS].drop_duplicates().itertuples(index=False, name=None)
     return sorted(pairs, key=lambda p: method_sort_key(*p))
 
 
 def axis_label(target: str, what: str = "MAE") -> str:
-    """Axis label with units, e.g. 'MAE of mean glucose (mmol/L)'."""
+    """Axis label with units, e.g. 'MAE of mean glucose (mmol/L)'.
+
+    Parameters:
+        target (str): "ref_mean" or "ref_cv".
+        what (str): name of the metric.
+    """
     return f"{what} of {TARGET_NOUNS[target]} ({TARGET_UNITS[target]})"
 
 
@@ -127,14 +127,21 @@ SPLIT_COLS = ["target", "k", "gap", "repeat", "fold"]
 
 
 def inner_cv_selection(pred: pd.DataFrame, hparams: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Outer-test predictions of the method with the best inner-CV score, per outer split.
+    """Predictions of the method with the best inner-CV score, chosen separately for each outer split.
 
-    `hparams` holds one `inner_score` (higher is better: neg. MAE / neg. log-loss)
-    per method and outer split, computed on the outer training set only with
-    inner folds shared by all methods; methods without an inner score are not
-    candidates. Note that a tuned model's score is the maximum over its grid,
-    hence slightly optimistic. Returns the selected predictions relabelled as
-    `SELECTED`, and the choices (one row per outer split).
+    The choice uses only the inner score computed on the outer training
+    participants, never the test fold, so the "selected" method is a fair
+    competitor. Methods without an inner score are not candidates. The score of a
+    tuned model is the best over its grid, hence slightly optimistic.
+
+    Parameters:
+        pred (DataFrame): out-of-fold predictions of all methods.
+        hparams (DataFrame): one inner_score per method and outer split
+            (higher is better: negative MAE or negative log-loss).
+
+    Returns:
+        tuple: (predictions of the chosen methods relabelled as SELECTED,
+        table of the choices, one row per outer split).
     """
     hp = hparams.dropna(subset=["inner_score"])
     hp = hp[hp["target"].isin(pred["target"].unique())]
@@ -154,18 +161,33 @@ Z_LOA = 1.96
 
 
 def row_moments(y_true, y_pred) -> np.ndarray:
-    """Per-row contributions (n_rows x 9) to the sums in `MOMENTS`."""
+    """Per-row contributions to the nine sums in MOMENTS.
+
+    For each prediction: 1, error, |error|, error^2, y, p, y^2, p^2 and y*p. All
+    regression metrics can be computed from the sums of these columns, which makes
+    the bootstrap a simple matrix product.
+
+    Parameters:
+        y_true, y_pred (array-like): true and predicted values.
+
+    Returns:
+        ndarray: (n_rows, 9) matrix.
+    """
     y, p = np.asarray(y_true, dtype=float), np.asarray(y_pred, dtype=float)
     e = p - y
     return np.column_stack([np.ones_like(y), e, np.abs(e), e ** 2, y, p, y ** 2, p ** 2, y * p])
 
 
 def metrics_from_moments(m: np.ndarray) -> dict[str, np.ndarray]:
-    """Regression metrics from summed moments (last axis ordered as `MOMENTS`).
+    """Regression metrics from summed moments (last axis ordered as MOMENTS).
 
-    Returns MAE, RMSE, bias (mean of pred - true), SD of the error, Bland-Altman
-    95% limits of agreement (bias +/- 1.96 SD), R^2 (1 - MSE / Var(y)), Pearson r
-    and Lin's concordance correlation coefficient. Works on any leading shape.
+    Returns MAE, RMSE, bias (mean of pred - true), SD of the error, Bland-Altman 95%
+    limits of agreement (bias +/- 1.96 SD), R^2 (1 - MSE / Var(y)), Pearson r and
+    Lin's concordance correlation coefficient (agreement with the identity line).
+    Works on any leading shape, e.g. one row per bootstrap replicate.
+
+    Returns:
+        dict: metric name -> array.
     """
     m = np.asarray(m, dtype=float)
     n, se, sae, se2, sy, sp, sy2, sp2, syp = np.moveaxis(m, -1, 0)
@@ -184,12 +206,24 @@ def metrics_from_moments(m: np.ndarray) -> dict[str, np.ndarray]:
 
 
 def regression_metrics(y_true, y_pred) -> dict[str, float]:
-    """All regression metrics (see `metrics_from_moments`) for one set of predictions."""
+    """All regression metrics (see metrics_from_moments) for one set of predictions.
+
+    Returns:
+        dict: metric name -> float.
+    """
     return {k: float(v) for k, v in metrics_from_moments(row_moments(y_true, y_pred).sum(0)).items()}
 
 
 def grouped_regression_metrics(df: pd.DataFrame, by: list[str]) -> pd.DataFrame:
-    """Regression metrics per group of `df` (columns y_true, y_pred), e.g. per method x window x fold."""
+    """Regression metrics for each group of rows, e.g. per method x window x fold.
+
+    Parameters:
+        df (DataFrame): predictions with columns y_true and y_pred.
+        by (list[str]): grouping columns.
+
+    Returns:
+        DataFrame: one row per group with the metrics and the number of rows n.
+    """
     mom = pd.DataFrame(row_moments(df["y_true"], df["y_pred"]), columns=MOMENTS, index=df.index)
     sums = mom.groupby([df[c] for c in by], sort=True).sum()
     out = pd.DataFrame(metrics_from_moments(sums.to_numpy()), index=sums.index)
@@ -203,17 +237,29 @@ def grouped_regression_metrics(df: pd.DataFrame, by: list[str]) -> pd.DataFrame:
 
 @dataclass(frozen=True)
 class Bootstrap:
-    """Participant resampling plan shared by all analyses (paired replicates).
+    """Participant resampling plan shared by all analyses, so that bootstrap replicates are paired.
 
-    `weights[b, i]` is how many times participant `user_ids[i]` is drawn in replicate b.
+    weights[b, i] is the number of times participant user_ids[i] is drawn in
+    replicate b. All repeats of a participant are resampled together.
     """
     user_ids: np.ndarray
     weights: np.ndarray
 
     @classmethod
     def make(cls, user_ids, n_boot: int = 1000, seed: int = C.RANDOM_SEED) -> "Bootstrap":
-        """Plan over the sorted unique `user_ids`, drawing the same participant resamples as
-        `stats.bootstrap_indices` so that CIs are consistent across the paper."""
+        """Build the plan over the sorted unique `user_ids`.
+
+        Uses stats.bootstrap_indices with the same seed, so the resamples match those
+        of the statistical baselines.
+
+        Parameters:
+            user_ids (array-like): participant ids.
+            n_boot (int): number of replicates.
+            seed (int): random seed.
+
+        Returns:
+            Bootstrap: the resampling plan.
+        """
         ids = np.sort(np.unique(np.asarray(user_ids)))
         idx = bootstrap_indices(len(ids), n_boot, seed)
         w = np.stack([np.bincount(row, minlength=len(ids)) for row in idx]).astype(float)
@@ -221,10 +267,21 @@ class Bootstrap:
 
     @property
     def n_boot(self) -> int:
+        """Number of bootstrap replicates."""
         return self.weights.shape[0]
 
     def row_weights(self, user_id) -> np.ndarray:
-        """(n_boot x n_rows) weights of individual rows identified by their participant."""
+        """Bootstrap weights of individual prediction rows, given their participant.
+
+        Parameters:
+            user_id (array-like): participant of each row.
+
+        Returns:
+            ndarray: (n_boot, n_rows) weights.
+
+        Raises:
+            ValueError: if a participant is not part of the plan.
+        """
         idx = np.searchsorted(self.user_ids, np.asarray(user_id))
         if not np.array_equal(self.user_ids[np.minimum(idx, len(self.user_ids) - 1)], np.asarray(user_id)):
             raise ValueError("rows contain participants absent from the bootstrap plan")
@@ -232,11 +289,19 @@ class Bootstrap:
 
 
 def bootstrap_regression(df: pd.DataFrame, by: list[str], boot: Bootstrap) -> pd.DataFrame:
-    """Bootstrap replicates of regression metrics per group (long table: by + 'boot' + metrics).
+    """Bootstrap replicates of the regression metrics for each group.
 
-    Per-participant moment sums (over that participant's repeats) are combined
-    with the shared multinomial weights: replicate b of a group is
-    ``weights[b] @ moments`` followed by `metrics_from_moments`.
+    Moments are summed per participant (over their repeats), then each replicate is
+    weights[b] @ moments followed by metrics_from_moments.
+
+    Parameters:
+        df (DataFrame): predictions with user_id, y_true, y_pred and the `by` columns.
+        by (list[str]): grouping columns (e.g. target, method, window).
+        boot (Bootstrap): shared resampling plan.
+
+    Returns:
+        DataFrame: long table with the `by` columns, boot (replicate number) and
+        the metrics.
     """
     mom = pd.DataFrame(row_moments(df["y_true"], df["y_pred"]), columns=MOMENTS, index=df.index)
     per_user = mom.groupby([df[c] for c in by] + [df["user_id"]], sort=True).sum()
@@ -251,7 +316,18 @@ def bootstrap_regression(df: pd.DataFrame, by: list[str], boot: Bootstrap) -> pd
 
 def add_ci(point: pd.DataFrame, boot_df: pd.DataFrame, by: list[str], metrics: list[str],
            alpha: float = 0.05) -> pd.DataFrame:
-    """Join percentile CIs (`<metric>_lo`, `<metric>_hi`) from bootstrap replicates onto point estimates."""
+    """Add percentile confidence intervals (<metric>_lo, <metric>_hi) to point estimates.
+
+    Parameters:
+        point (DataFrame): point estimates, one row per group.
+        boot_df (DataFrame): bootstrap replicates (output of bootstrap_regression).
+        by (list[str]): grouping columns shared by both tables.
+        metrics (list[str]): metrics to add CIs for.
+        alpha (float): 1 - confidence level.
+
+    Returns:
+        DataFrame: `point` with the CI columns added.
+    """
     q = boot_df.groupby(by)[metrics].quantile([alpha / 2, 1 - alpha / 2]).unstack()
     q.columns = [f"{m}_{'lo' if p < 0.5 else 'hi'}" for m, p in q.columns]
     return point.merge(q.reset_index(), on=by, how="left")
@@ -259,13 +335,17 @@ def add_ci(point: pd.DataFrame, boot_df: pd.DataFrame, by: list[str], metrics: l
 
 def paired_difference(boot_df: pd.DataFrame, point: pd.DataFrame, by: list[str], contrast: str | list[str],
                       reference: dict, metric: str = "mae", alpha: float = 0.05) -> pd.DataFrame:
-    """Paired bootstrap of ``metric(group) - metric(reference)`` within strata.
+    """Paired bootstrap of metric(group) - metric(reference group) within strata.
 
-    `contrast` columns are varied between the compared groups (e.g. METHOD_COLS
-    when comparing methods, ['k'] when comparing input lengths); `reference`
-    fixes their values for the reference group. The remaining `by` columns
-    define strata (e.g. target x window). Returns the point difference, its
-    percentile CI and a two-sided bootstrap p-value (2 x the smaller tail).
+    The difference is computed replicate by replicate, which is what tells whether
+    two methods (or two input lengths) really differ; overlapping separate CIs do
+    not. `contrast` columns vary between the compared groups (e.g. METHOD_COLS, or
+    ['k']); `reference` fixes their values for the reference group; the other `by`
+    columns define the strata (e.g. target x window).
+
+    Returns:
+        DataFrame: point difference, its percentile CI (diff_lo, diff_hi) and a
+        two-sided bootstrap p-value.
     """
     contrast = [contrast] if isinstance(contrast, str) else list(contrast)
     strata = [c for c in by if c not in contrast]
@@ -293,10 +373,18 @@ CLASSIFICATION_METRICS = ["roc_auc", "pr_auc", "sensitivity", "specificity", "br
 
 
 def _ranking_metrics(y: np.ndarray, score: np.ndarray, w: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Weighted ROC-AUC and average precision for each row of weights `w` (n_rep x n).
+    """Weighted ROC-AUC and average precision, one value per row of weights `w`.
 
-    Tied scores are grouped: ROC-AUC counts ties as 1/2 (Mann-Whitney), average
-    precision equals sklearn's step-wise definition sum_g (dRecall_g x Precision_g).
+    Tied scores are grouped: ROC-AUC counts ties as 1/2 (Mann-Whitney) and average
+    precision follows sklearn's step-wise definition.
+
+    Parameters:
+        y (ndarray): 0/1 labels.
+        score (ndarray): classifier scores (higher = more likely positive).
+        w (ndarray): (n_rep, n) row weights, e.g. bootstrap weights.
+
+    Returns:
+        tuple: (roc_auc, average_precision), arrays of length n_rep.
     """
     order = np.argsort(-score, kind="mergesort")
     y, score, w = y[order], score[order], w[:, order]
@@ -314,10 +402,15 @@ def _ranking_metrics(y: np.ndarray, score: np.ndarray, w: np.ndarray) -> tuple[n
 
 
 def classification_metrics(y_true, score, y_pred, is_probability: bool, weights=None) -> dict[str, np.ndarray]:
-    """ROC-AUC, PR-AUC (average precision), sensitivity/specificity of `y_pred`, Brier and prevalence.
+    """Metrics of the high-CV classification task.
 
-    `weights` (n_rep x n_rows) evaluates many bootstrap replicates at once; by
-    default every row has weight 1. Brier is NaN for non-probability scores.
+    ROC-AUC, PR-AUC (average precision), sensitivity and specificity of the hard
+    labels `y_pred`, Brier score (NaN for scores that are not probabilities) and
+    prevalence. `weights` evaluates many bootstrap replicates at once; by default
+    every row has weight 1.
+
+    Returns:
+        dict: metric name -> array (one value per row of weights).
     """
     y = np.asarray(y_true, dtype=float)
     s = np.asarray(score, dtype=float)
@@ -331,7 +424,17 @@ def classification_metrics(y_true, score, y_pred, is_probability: bool, weights=
 
 
 def classification_table(df: pd.DataFrame, by: list[str], boot: Bootstrap | None = None) -> pd.DataFrame:
-    """Point classification metrics per group, with participant-bootstrap CIs if `boot` is given."""
+    """Classification metrics for each group, with participant-bootstrap CIs if `boot` is given.
+
+    Parameters:
+        df (DataFrame): classification predictions (user_id, y_true, y_prob, y_pred,
+            is_probability and the `by` columns).
+        by (list[str]): grouping columns.
+        boot (Bootstrap, optional): shared resampling plan.
+
+    Returns:
+        DataFrame: one row per group.
+    """
     rows = []
     for key, g in df.groupby(by, sort=True):
         args = (g["y_true"], g["y_prob"], g["y_pred"], bool(g["is_probability"].iloc[0]))
@@ -346,7 +449,11 @@ def classification_table(df: pd.DataFrame, by: list[str], boot: Bootstrap | None
 
 
 def reliability_curve(y_true, y_prob, n_bins: int = 10) -> pd.DataFrame:
-    """Calibration curve with quantile bins: mean predicted probability vs observed frequency."""
+    """Calibration curve: mean predicted probability versus observed frequency, in quantile bins.
+
+    Returns:
+        DataFrame: columns mean_predicted and observed, one row per bin.
+    """
     frac_pos, mean_pred = calibration_curve(y_true, y_prob, n_bins=n_bins, strategy="quantile")
     return pd.DataFrame({"mean_predicted": mean_pred, "observed": frac_pos})
 
@@ -356,14 +463,30 @@ def reliability_curve(y_true, y_prob, n_bins: int = 10) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 
 def participant_errors(df: pd.DataFrame, by: list[str]) -> pd.DataFrame:
-    """Per-participant error averaged over repeats: signed error, |error| and squared error."""
+    """Error of each participant averaged over the outer repeats.
+
+    Parameters:
+        df (DataFrame): predictions with user_id, y_true, y_pred and the `by` columns.
+        by (list[str]): grouping columns (e.g. target, method, window).
+
+    Returns:
+        DataFrame: one row per group and participant with y_true, y_pred, error,
+        abs_error and sq_error.
+    """
     e = df["y_pred"] - df["y_true"]
     tmp = df[by + ["user_id", "y_true"]].assign(y_pred=df["y_pred"], error=e, abs_error=e.abs(), sq_error=e ** 2)
     return tmp.groupby(by + ["user_id"], as_index=False)[["y_true", "y_pred", "error", "abs_error", "sq_error"]].mean()
 
 
 def lorenz_curve(errors) -> tuple[np.ndarray, np.ndarray]:
-    """Share of total error vs share of participants, participants sorted by decreasing error."""
+    """Lorenz curve of the errors: share of the total error versus share of participants.
+
+    Participants are sorted by decreasing error, so the curve shows how much of the
+    error is carried by the worst-predicted participants.
+
+    Returns:
+        tuple: (x, y) arrays starting at 0.
+    """
     e = np.sort(np.asarray(errors, dtype=float))[::-1]
     x = np.arange(len(e) + 1) / len(e)
     y = np.r_[0, np.cumsum(e)] / e.sum()
@@ -371,39 +494,45 @@ def lorenz_curve(errors) -> tuple[np.ndarray, np.ndarray]:
 
 
 def top_share(errors, frac: float) -> float:
-    """Share of the total error carried by the `frac` participants with the largest error."""
+    """Share of the total error carried by the fraction `frac` of participants with the largest error."""
     e = np.sort(np.asarray(errors, dtype=float))[::-1]
     n = max(1, int(round(frac * len(e))))
     return float(e[:n].sum() / e.sum())
 
 
 def gini(errors) -> float:
-    """Gini coefficient of the error distribution (0 = equally spread, 1 = one participant)."""
+    """Gini coefficient of the errors: 0 if spread equally, close to 1 if one participant has all of it."""
     e = np.sort(np.asarray(errors, dtype=float))
     n = len(e)
     return float((2 * np.arange(1, n + 1) - n - 1) @ e / (n * e.sum()))
 
 
 def top_set(errors: pd.Series, frac: float) -> set:
-    """Index labels of the `frac` largest values of `errors`."""
+    """Index labels of the fraction `frac` of largest values of `errors` (e.g. worst-predicted participants)."""
     n = max(1, int(round(frac * len(errors))))
     return set(errors.nlargest(n).index)
 
 
 def jaccard(a: set, b: set) -> float:
-    """Jaccard index |a & b| / |a | b|."""
+    """Jaccard index |a & b| / |a | b| of two sets (e.g. overlap of worst-predicted participants)."""
     return len(a & b) / len(a | b) if a | b else np.nan
 
 
 def cliffs_delta(x, y) -> float:
-    """Cliff's delta P(X > Y) - P(X < Y), via the Mann-Whitney U statistic."""
+    """Cliff's delta effect size: P(X > Y) - P(X < Y), between -1 and 1.
+
+    Computed from the Mann-Whitney U statistic.
+    """
     x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
     u = stats.mannwhitneyu(x, y).statistic
     return float(2 * u / (len(x) * len(y)) - 1)
 
 
 def benjamini_hochberg(p) -> np.ndarray:
-    """Benjamini-Hochberg adjusted p-values (q-values); NaNs are kept."""
+    """Benjamini-Hochberg adjusted p-values (q-values), to control the false discovery rate.
+
+    NaN p-values are kept as NaN.
+    """
     p = np.asarray(p, dtype=float)
     q = np.full_like(p, np.nan)
     ok = np.isfinite(p)
@@ -413,11 +542,20 @@ def benjamini_hochberg(p) -> np.ndarray:
 
 
 def compare_groups(df: pd.DataFrame, flag: str, variables: list[str]) -> pd.DataFrame:
-    """Compare rows with `flag` True vs False on each variable.
+    """Compare flagged rows with the others on each variable (e.g. badly predicted participants).
 
     Binary (0/1) variables: proportions, Fisher exact test and odds ratio.
-    Continuous variables: medians (columns `flagged`/`rest`) and means,
-    Mann-Whitney U test and Cliff's delta (positive = larger in the flagged group).
+    Continuous variables: medians and means, Mann-Whitney U test and Cliff's delta
+    (positive = larger in the flagged group). p-values are adjusted with
+    Benjamini-Hochberg (q_value).
+
+    Parameters:
+        df (DataFrame): one row per participant.
+        flag (str): boolean column defining the flagged group.
+        variables (list[str]): variables to compare.
+
+    Returns:
+        DataFrame: one row per variable.
     """
     a, b = df[df[flag]], df[~df[flag]]
     rows = []
@@ -448,10 +586,19 @@ def compare_groups(df: pd.DataFrame, flag: str, variables: list[str]) -> pd.Data
 # ---------------------------------------------------------------------------
 
 def smallest_k(ks, ok, sustained: bool = True) -> float:
-    """Smallest k for which `ok` holds (NaN if none).
+    """Smallest input length k for which the criterion `ok` holds (NaN if none).
 
-    With `sustained`, `ok` must also hold for every longer k, so that a noisy
-    early success followed by failures does not count.
+    With `sustained`, `ok` must also hold for every longer k, so that a lucky early
+    success followed by failures does not count. Used to report the minimum number
+    of days that meets the agreed error tolerance.
+
+    Parameters:
+        ks (array-like): input lengths.
+        ok (array-like of bool): whether the criterion holds for each k.
+        sustained (bool): require the criterion for all longer k as well.
+
+    Returns:
+        float: the smallest k, or NaN.
     """
     ks, ok = np.asarray(ks), np.asarray(ok, dtype=bool)
     order = np.argsort(ks)
@@ -466,7 +613,11 @@ def smallest_k(ks, ok, sustained: bool = True) -> float:
 # ---------------------------------------------------------------------------
 
 def save_figure(fig, name: str, fig_dir=C.FIGURES_DIR) -> list:
-    """Save `fig` as <fig_dir>/<name>.pdf and .png and close it."""
+    """Save `fig` as <fig_dir>/<name>.pdf and .png (default figures/), then close it.
+
+    Returns:
+        list: paths of the saved files.
+    """
     fig_dir.mkdir(parents=True, exist_ok=True)
     paths = [fig_dir / f"{name}.{ext}" for ext in ("pdf", "png")]
     for p in paths:
@@ -476,14 +627,24 @@ def save_figure(fig, name: str, fig_dir=C.FIGURES_DIR) -> list:
 
 
 def format_ci(est, lo, hi, digits: int = 2) -> str:
-    """'est [lo, hi]' with a fixed number of decimals."""
+    """Format an estimate with its CI as 'est [lo, hi]' ('--' if the estimate is not finite)."""
     if not np.isfinite(est):
         return "--"
     return f"{est:.{digits}f} [{lo:.{digits}f}, {hi:.{digits}f}]"
 
 
 def to_latex_table(df: pd.DataFrame, caption: str, label: str, col_format: str | None = None) -> str:
-    """Minimal booktabs LaTeX table (all cells already formatted as strings)."""
+    """Minimal LaTeX table (booktabs style) for the report; cells must already be formatted strings.
+
+    Parameters:
+        df (DataFrame): table to export.
+        caption (str): LaTeX caption.
+        label (str): LaTeX label.
+        col_format (str, optional): column format (default: all left-aligned).
+
+    Returns:
+        str: LaTeX code of the table.
+    """
     def esc(s) -> str:
         return str(s).replace("%", r"\%").replace("_", r"\_").replace("&", r"\&").replace(">", r"$>$")
 
