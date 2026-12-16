@@ -29,6 +29,9 @@ MODELS_DIR = C.RESULTS_DIR / "models"
 
 
 def parse_args() -> argparse.Namespace:
+    """
+    Define and read the command-line options of the script.
+    """
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--quick", action="store_true", help="outer repeat 0 only (5 splits instead of 25)")
     parser.add_argument("--n-jobs", type=int, default=-1, help="parallel workers (one task per window x split)")
@@ -36,6 +39,11 @@ def parse_args() -> argparse.Namespace:
 
 
 def main():
+    """
+    Compare small neural networks with ridge and the direct baselines at gap 0, on the same outer splits
+    and inner folds as the main benchmark. Save the aggregated results and print the MAE and the paired
+    differences with ridge.
+    """
     args = parse_args()
     windows = [(k, 0) for k in C.INPUT_LENGTHS]
     repeats = [0] if args.quick else None

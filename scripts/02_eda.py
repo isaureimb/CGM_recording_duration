@@ -26,7 +26,11 @@ from src.cgm_days.features import load_targets
 
 
 def sample_flow() -> pd.DataFrame:
-    """Number of cohort B participants at each selection step."""
+    """
+    Count the cohort B participants remaining at each selection step, by recomputing the pipeline from
+    the raw glucose data. Note that the "n" column mixes participant counts, the number of readings
+    removed by cleaning, and two medians of days.
+    """
     meta = load_metadata()
     ids = meta.loc[meta["cohort"] == C.COHORT, "id"]
     g = load_raw_glucose()
@@ -51,13 +55,21 @@ def sample_flow() -> pd.DataFrame:
 
 
 def _describe_continuous(x: pd.Series) -> dict:
+    """
+    Return the summary statistics of one numeric variable (count, mean, SD, median, quartiles, min and
+    max), ignoring missing values.
+    """
     x = x.dropna()
     return {"n": len(x), "mean": x.mean(), "sd": x.std(), "median": x.median(),
             "q25": x.quantile(0.25), "q75": x.quantile(0.75), "min": x.min(), "max": x.max()}
 
 
 def participant_characteristics(p: pd.DataFrame, t: pd.DataFrame) -> pd.DataFrame:
-    """Table 1: continuous variables (mean, SD, median, IQR) and categorical counts (%)."""
+    """
+    Build the cohort description (Table 1) from the covariates p and the targets t. Numeric variables
+    are summarised by their mean, SD, median and IQR, and categorical variables by counts and
+    percentages. BMI class, diabetes status and window start are derived here.
+    """
     p = p.merge(t, on="user_id")
     rows = []
     continuous = {"age [y]": "age", "BMI [kg/m2]": "bmi", "waist [cm]": "waist", "waist-hip ratio": "waist_hip_ratio",
@@ -83,7 +95,11 @@ def participant_characteristics(p: pd.DataFrame, t: pd.DataFrame) -> pd.DataFram
 
 
 def by_study_day(daily: pd.DataFrame) -> pd.DataFrame:
-    """Population mean and normal-approximation 95% CI of daily metrics per study day."""
+    """
+    Average the daily metrics over participants for each study day, with a normal-approximation 95% CI
+    (1.96 x standard error). Also report the fraction of participants for whom that study day falls on a
+    weekend.
+    """
     metrics = ["mean", "night_mean", "cv", "sd", "coverage"]
     g = daily.groupby("day")[metrics]
     out = g.mean().add_suffix("_avg").join(g.sem().mul(1.96).add_suffix("_ci95"))
@@ -92,10 +108,18 @@ def by_study_day(daily: pd.DataFrame) -> pd.DataFrame:
 
 
 def coverage_table(daily: pd.DataFrame) -> pd.DataFrame:
+    """
+    Describe the distribution of daily data coverage across participants for each study day, including
+    the 5th percentile and the median.
+    """
     return daily.groupby("day")["coverage"].describe(percentiles=[0.05, 0.5]).reset_index()
 
 
 def plot_targets(t: pd.DataFrame):
+    """
+    Plot histograms of the two prediction targets (reference mean glucose and CV). The dashed line marks
+    the median.
+    """
     fig, axes = plt.subplots(1, 2, figsize=(S.COL_WIDTH, 1.45))
     for ax, col, label, bins in [(axes[0], "ref_mean", "Mean glucose [mmol/L]", np.arange(3.75, 9.1, 0.2)),
                                  (axes[1], "ref_cv", "Glucose CV [%]", np.arange(6, 33, 1))]:
@@ -109,7 +133,11 @@ def plot_targets(t: pd.DataFrame):
 
 
 def plot_daily_drift(day_tab: pd.DataFrame):
-    """Two stacked panels: glucose level (24 h and nocturnal) and CV, by study day, ref period shaded."""
+    """
+    Show how glucose level and variability change over the study days, using the table from
+    by_study_day. The top panel shows the 24 h and nocturnal means, the bottom panel the daily CV, and
+    the reference period is shaded.
+    """
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(S.COL_WIDTH, 2.7), sharex=True)
     x = day_tab["day"]
     for ax in (ax1, ax2):
@@ -136,12 +164,19 @@ def plot_daily_drift(day_tab: pd.DataFrame):
 
 
 def hourly_table(cgm: pd.DataFrame) -> pd.DataFrame:
-    """Mean glucose per study day x hour of day (population average of bins)."""
+    """
+    Compute the population mean glucose for each study day and hour of day, giving one row per day and
+    one column per hour.
+    """
     return cgm.assign(hour=cgm["time"].dt.hour).groupby(["day", "hour"])["glucose"].mean().unstack("hour")
 
 
 def plot_hourly_heatmap(hourly: pd.DataFrame):
-    """Diverging heatmap of hourly glucose minus its average over the 12 days (same hour)."""
+    """
+    Draw a heatmap of hourly glucose minus the 12-day average at the same hour, to show which hours of
+    which study days differ from usual. The colour scale is centred on zero and a line marks the start
+    of the reference period.
+    """
     dev = hourly - hourly.mean(axis=0)
     lim = np.ceil(np.abs(dev.to_numpy()).max() * 10) / 10
     fig, ax = plt.subplots(figsize=(S.COL_WIDTH, 1.9))
@@ -162,6 +197,10 @@ def plot_hourly_heatmap(hourly: pd.DataFrame):
 
 
 def main():
+    """
+    Run the exploratory analysis: load the processed data, then save the sample flow, cohort
+    description, target summary, per-day and hourly tables, and the figures.
+    """
     S.apply_paper_style()
     cgm, participants, targets = load_cgm(), load_participants(), load_targets()
     daily = S.daily_summary(cgm)

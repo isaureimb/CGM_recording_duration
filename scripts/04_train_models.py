@@ -34,6 +34,9 @@ MODELS_DIR = C.RESULTS_DIR / "models"
 
 
 def parse_args() -> argparse.Namespace:
+    """
+    Define and read the command-line options of the script.
+    """
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--quick", action="store_true", help="only gap=0 windows and outer repeat 0")
     parser.add_argument("--n-jobs", type=int, default=-1, help="parallel workers (one task per window x split)")
@@ -46,7 +49,11 @@ def parse_args() -> argparse.Namespace:
 
 
 def run_benchmark(quick: bool, n_jobs: int) -> None:
-    """Fit all models, then save predictions, selected hyper-parameters and per-split importances."""
+    """
+    Fit all models, then save the predictions, the selected hyper-parameters, the per-split importances
+    and ridge coefficients, and the run information. With quick=True, only gap 0 windows and the first
+    outer repeat are run.
+    """
     windows = [(k, 0) for k in C.INPUT_LENGTHS] if quick else C.all_windows()
     repeats = [0] if quick else None
     start = time.perf_counter()
@@ -67,7 +74,10 @@ def run_benchmark(quick: bool, n_jobs: int) -> None:
 
 
 def write_summaries() -> None:
-    """Per-fold metrics, their mean/SD over outer folds, and feature-importance summaries (from saved outputs)."""
+    """
+    Turn the saved predictions and per-split importances into summary tables (per-fold metrics, their
+    mean and SD, and feature summaries). No model is refitted here.
+    """
     for task in ("regression", "classification"):
         per_fold = M.fold_metrics(pd.read_parquet(C.PREDICTIONS_DIR / f"{task}.parquet"), task)
         per_fold.to_csv(MODELS_DIR / f"metrics_per_fold_{task}.csv", index=False)
@@ -78,7 +88,10 @@ def write_summaries() -> None:
 
 
 def run_start_year_sensitivity(n_jobs: int) -> None:
-    """Ridge and calibrated_direct with vs without start-year indicators, gap 0, all outer splits."""
+    """
+    Check whether adding start-year indicators changes the results of ridge and calibrated_direct (gap
+    0, all outer splits). Separate files are written, so the main benchmark outputs are not overwritten.
+    """
     windows = [(k, 0) for k in C.INPUT_LENGTHS]
     start = time.perf_counter()
     out = M.run_benchmark(windows, n_jobs=n_jobs, specs_fn=M.start_year_specs, with_classification=False,
@@ -91,6 +104,10 @@ def run_start_year_sensitivity(n_jobs: int) -> None:
 
 
 def main():
+    """
+    Entry point: run either the start-year sensitivity analysis alone, or the benchmark followed by the
+    summaries and diagnostic figures, depending on the options.
+    """
     args = parse_args()
     if args.start_year_sensitivity:
         run_start_year_sensitivity(args.n_jobs)

@@ -9,6 +9,12 @@ from src.cgm_days.features import build_features, build_targets, feature_path
 
 
 def main():
+    """
+    Run the full data preparation pipeline and save each derived dataset to parquet: the CGM windows,
+    the participant covariates, the targets, the data splits, and one feature table per input window (k
+    input days, gap before the reference period). The other scripts rely on these files, so this one has
+    to be run first.
+    """
     (C.PROCESSED_DIR / "features").mkdir(parents=True, exist_ok=True)
 
     cgm = build_cgm_window()

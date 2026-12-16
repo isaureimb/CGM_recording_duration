@@ -58,16 +58,26 @@ class Report:
     notes: list = field(default_factory=list)
 
     def figure(self, fig, name: str, takeaway: str):
+        """
+        Save a figure through E.save_figure and record its path and one-line takeaway for the summary.
+        """
         paths = E.save_figure(fig, name, self.fig_dir)
         self.artefacts.append((paths[0].with_suffix(".{pdf,png}"), takeaway))
 
     def table(self, df: pd.DataFrame, name: str, takeaway: str, float_format: str = "%.4g"):
+        """
+        Save a DataFrame as CSV in the output folder and record its path and takeaway.
+        """
         self.out_dir.mkdir(parents=True, exist_ok=True)
         path = self.out_dir / f"{name}.csv"
         df.to_csv(path, index=False, float_format=float_format)
         self.artefacts.append((path, takeaway))
 
     def latex(self, df: pd.DataFrame, name: str, caption: str, label: str, takeaway: str, col_format=None):
+        """
+        Write a DataFrame as a LaTeX table in the output folder and record its path and takeaway. The
+        folder is not created here, so it must already exist.
+        """
         path = self.out_dir / f"{name}.tex"
         path.write_text(E.to_latex_table(df, caption, label, col_format))
         self.artefacts.append((path, takeaway))
@@ -78,7 +88,10 @@ class Report:
 # ---------------------------------------------------------------------------
 
 def load_predictions(pred_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame | None]:
-    """Regression and (if present) classification predictions."""
+    """
+    Load the regression predictions and, if the file exists, the classification predictions (otherwise
+    None).
+    """
     reg = pd.read_parquet(pred_dir / "regression.parquet")
     clf_path = pred_dir / "classification.parquet"
     clf = pd.read_parquet(clf_path) if clf_path.exists() else None
@@ -86,7 +99,10 @@ def load_predictions(pred_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame | None]
 
 
 def completeness(reg: pd.DataFrame) -> list[str]:
-    """Human-readable check that every window, repeat and participant is present for every method."""
+    """
+    Return one readable line per target and method, saying whether all windows and repeats are present,
+    with the range of rows per window.
+    """
     lines = []
     expected = set(C.all_windows())
     for (t, m, fs), g in reg.groupby(["target", "model", "feature_set"]):
@@ -99,7 +115,10 @@ def completeness(reg: pd.DataFrame) -> list[str]:
 
 
 def add_inner_cv_selection(reg: pd.DataFrame, clf: pd.DataFrame | None, hparams: pd.DataFrame, rep: Report):
-    """Append the inner-CV selected method to both prediction tables and save which model was chosen."""
+    """
+    Append the 'Inner-CV selected' method to the regression and classification predictions, and save how
+    often each learned model was chosen.
+    """
     reg_sel, reg_choice = E.inner_cv_selection(reg, hparams[hparams["task"] == "regression"])
     reg, choices = pd.concat([reg, reg_sel], ignore_index=True), [reg_choice]
     if clf is not None:
@@ -114,7 +133,10 @@ def add_inner_cv_selection(reg: pd.DataFrame, clf: pd.DataFrame | None, hparams:
 
 
 def participant_attributes() -> pd.DataFrame:
-    """Per-participant characteristics used to describe high-error participants."""
+    """
+    Build one row per participant with the characteristics used to describe high-error participants:
+    covariates, diagnosis flags, reference-period glucose statistics and coverage, and targets.
+    """
     p = load_participants()
     cgm = load_cgm()
     ref = cgm[cgm["day"].isin(C.REF_DAYS)].groupby("user_id")["glucose"]
@@ -134,7 +156,10 @@ def participant_attributes() -> pd.DataFrame:
 
 
 def window_attributes(k: int, gap: int = 0) -> pd.DataFrame:
-    """Input-window coverage and input-vs-reference shift for window (k, gap)."""
+    """
+    Return the attributes of the input window (k, gap) per participant: coverage, absolute shift between
+    input and reference (mean and CV), and input time above 10 mmol/L.
+    """
     f = load_features(k, gap).merge(load_targets(), on="user_id")
     return pd.DataFrame({"user_id": f["user_id"], "input_coverage": f["coverage"],
                          "abs_shift_mean": (f["mean"] - f["ref_mean"]).abs(),
@@ -147,12 +172,17 @@ def window_attributes(k: int, gap: int = 0) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 
 def dodge(i: int, n: int, width: float = 0.35) -> float:
-    """Horizontal offset of the i-th of n series so that error bars do not overlap."""
+    """
+    Return the horizontal offset of the i-th of n series, so that their error bars do not overlap.
+    """
     return 0.0 if n == 1 else (i - (n - 1) / 2) * width / (n - 1)
 
 
 def plot_ci_lines(ax, df: pd.DataFrame, x: str, y: str, methods, dodge_width: float = 0.35):
-    """One line per method with 95% CI error bars (columns y, y_lo, y_hi)."""
+    """
+    Draw one line per method with 95% CI error bars, using the columns y, y_lo and y_hi. Methods without
+    data are skipped.
+    """
     for i, (m, fs) in enumerate(methods):
         d = df[(df["model"] == m) & (df["feature_set"] == fs)].sort_values(x)
         if d.empty:
@@ -165,7 +195,9 @@ def plot_ci_lines(ax, df: pd.DataFrame, x: str, y: str, methods, dodge_width: fl
 
 
 def legend_below(fig, axes, ncol: int = 2, markerscale: float = 1.0):
-    """Single de-duplicated legend centred below the figure."""
+    """
+    Add a single legend without duplicate labels, centred below the figure.
+    """
     handles, labels = {}, []
     for ax in np.ravel(axes):
         for h, l in zip(*ax.get_legend_handles_labels()):
@@ -177,17 +209,25 @@ def legend_below(fig, axes, ncol: int = 2, markerscale: float = 1.0):
 
 
 def panel_title(ax, text: str):
+    """
+    Set a small, left-aligned panel title.
+    """
     ax.set_title(text, fontsize=7.5, loc="left")
 
 
 def shared_labels(fig, xlabel: str, ylabel: str):
-    """One x and one y label for a grid of panels with shared axes."""
+    """
+    Set one x label and one y label for a grid of panels with shared axes.
+    """
     fig.supxlabel(xlabel, fontsize=7.5)
     fig.supylabel(ylabel, fontsize=7.5)
 
 
 def per_participant(reg: pd.DataFrame, target: str, method, k: int, gap: int = 0) -> pd.DataFrame:
-    """Observed and repeat-averaged predicted value per participant for one method and window."""
+    """
+    Return the observed and predicted values per participant for one method and window, averaged over
+    repeats.
+    """
     m, fs = method
     d = reg[(reg["target"] == target) & (reg["model"] == m) & (reg["feature_set"] == fs)
             & (reg["k"] == k) & (reg["gap"] == gap)]
@@ -203,7 +243,11 @@ REFERENCES = {"": E.BASELINE, "_vs_cal": ("calibrated_direct", "single")}
 
 
 def regression_summary(reg: pd.DataFrame, boot: E.Bootstrap, rep: Report):
-    """Point metrics with participant-bootstrap CIs and paired MAE/RMSE differences vs reference methods."""
+    """
+    Compute all regression metrics with participant-bootstrap CIs, plus paired MAE and RMSE differences
+    with the direct and calibrated direct estimates. Save the table and return the point estimates,
+    bootstrap replicates and summary.
+    """
     point = E.grouped_regression_metrics(reg, BY)
     boot_df = E.bootstrap_regression(reg, BY, boot)
     summary = E.add_ci(point, boot_df, BY, E.REGRESSION_METRICS)
@@ -221,9 +265,10 @@ def regression_summary(reg: pd.DataFrame, boot: E.Bootstrap, rep: Report):
 
 
 def fig_metric_vs_days(summary: pd.DataFrame, methods, metric: str, name: str, takeaway: str):
-    """`metric` (95% CI) vs input length at gap 0, one panel per target; returns (fig, name, takeaway).
-
-    The population mean does not depend on k and is drawn as a horizontal line.
+    """
+    Plot a metric with its 95% CI against the input length at gap 0, one panel per target. The
+    population mean does not depend on k and is drawn as a horizontal line. Return (fig, name,
+    takeaway).
     """
     fig, axes = plt.subplots(2, 1, figsize=(COL_WIDTH, 4.4), sharex=True)
     curve_methods = [m for m in methods if m[0] != "population_mean"]
@@ -249,12 +294,17 @@ def fig_metric_vs_days(summary: pd.DataFrame, methods, metric: str, name: str, t
 
 
 def headline(methods, chosen) -> list:
-    """The subset of `methods` shown in main figures, in canonical order."""
+    """
+    Keep only the methods shown in the main figures, preserving their order.
+    """
     return [m for m in methods if m in chosen]
 
 
 def fig_error_vs_days(summary: pd.DataFrame, methods, rep: Report):
-    """Deliverable 1: MAE and bias vs number of input days (gap 0)."""
+    """
+    Deliverable 1: save the figures of MAE (main methods, then all methods) and bias against the number
+    of input days at gap 0.
+    """
     rep.figure(*fig_metric_vs_days(
         summary, headline(methods, E.HEADLINE), "mae", "eval_error_vs_days",
         "MAE vs number of input days (gap 0) with 95% CIs: baselines, primary and inner-CV selected model; the "
@@ -270,7 +320,10 @@ def fig_error_vs_days(summary: pd.DataFrame, methods, rep: Report):
 
 
 def fig_gap_curves(summary: pd.DataFrame, rep: Report):
-    """MAE vs gap for each k, for the direct estimate and the primary model."""
+    """
+    Plot MAE against the gap before the reference period, with one line per k, for the direct estimate
+    and the primary model.
+    """
     methods = [E.BASELINE, E.PRIMARY]
     fig, axes = plt.subplots(2, 2, figsize=(COL_WIDTH, 3.6), sharex=True, sharey="row")
     colors = k_colors()
@@ -295,7 +348,10 @@ def fig_gap_curves(summary: pd.DataFrame, rep: Report):
 
 
 def fig_agreement(reg: pd.DataFrame, target: str, rep: Report):
-    """Observed-vs-predicted and Bland-Altman plots for direct vs primary at k = 1 and 7."""
+    """
+    Save observed-versus-predicted and Bland-Altman plots for one target, comparing the direct estimate
+    and the primary model at k = 1 and 7.
+    """
     methods = [E.BASELINE, E.PRIMARY]
     unit = E.TARGET_UNITS[target]
     for kind in ("scatter", "bland_altman"):
@@ -331,7 +387,10 @@ def fig_agreement(reg: pd.DataFrame, target: str, rep: Report):
 
 
 def main_table(summary: pd.DataFrame, methods, rep: Report):
-    """LaTeX table: MAE [95% CI] by method at k = 1, 3, 7 (gap 0), both targets."""
+    """
+    Write the main LaTeX results table: MAE with 95% CI for each method at k = 1, 3 and 7 (gap 0), for
+    both targets.
+    """
     ks = [1, 3, 7]
     rows = []
     for t in TARGETS:
@@ -357,7 +416,10 @@ def main_table(summary: pd.DataFrame, methods, rep: Report):
 # ---------------------------------------------------------------------------
 
 def concentration_table(pe: pd.DataFrame) -> pd.DataFrame:
-    """Share of total absolute / squared error carried by the top x% participants, and Gini."""
+    """
+    Compute the share of total absolute and squared error carried by the top 5% and 10% of participants,
+    and the Gini coefficient of absolute error.
+    """
     rows = []
     for key, g in pe.groupby(["target", "model", "feature_set", "k"]):
         row = dict(zip(["target", "model", "feature_set", "k"], key))
@@ -370,7 +432,10 @@ def concentration_table(pe: pd.DataFrame) -> pd.DataFrame:
 
 
 def overlap_table(pe: pd.DataFrame) -> pd.DataFrame:
-    """Do the direct estimate and each model fail on the same participants? (top-10% Jaccard, Spearman)."""
+    """
+    Check whether the direct estimate and each model fail on the same participants, using the Jaccard
+    index of their top-10% error sets and the Spearman correlation of absolute errors.
+    """
     rows = []
     for (t, k), g in pe.groupby(["target", "k"]):
         wide = g.pivot_table(index="user_id", columns=["model", "feature_set"], values="abs_error")
@@ -386,7 +451,10 @@ def overlap_table(pe: pd.DataFrame) -> pd.DataFrame:
 
 
 def persistence_table(pe: pd.DataFrame) -> pd.DataFrame:
-    """Are high-error participants the same for short and long windows? (top-10% Jaccard k vs 7)."""
+    """
+    Check whether high-error participants stay the same across input lengths, by comparing each k with k
+    = 7 for the same method.
+    """
     rows = []
     for (t, m, fs), g in pe.groupby(["target", "model", "feature_set"]):
         wide = g.pivot_table(index="user_id", columns="k", values="abs_error")
@@ -399,7 +467,10 @@ def persistence_table(pe: pd.DataFrame) -> pd.DataFrame:
 
 
 def fig_lorenz(pe: pd.DataFrame, rep: Report):
-    """Lorenz-style curves of absolute error, direct vs primary, k = 1 and 7."""
+    """
+    Plot Lorenz-style curves showing the share of total absolute error against the share of
+    participants, for the direct estimate and the primary model at k = 1 and 7.
+    """
     fig, axes = plt.subplots(1, 2, figsize=(COL_WIDTH, 1.9), sharey=True)
     for ax, t in zip(axes, TARGETS):
         for method in (E.BASELINE, E.PRIMARY):
@@ -421,7 +492,10 @@ def fig_lorenz(pe: pd.DataFrame, rep: Report):
 
 
 def fig_error_overlap(pe: pd.DataFrame, k: int, rep: Report):
-    """Per-participant |error| of the direct estimate vs the primary model (log scales)."""
+    """
+    Scatter the per-participant absolute error of the direct estimate against that of the primary model
+    (log scales), highlighting the top-10% participants of each.
+    """
     fig, axes = plt.subplots(1, 2, figsize=(COL_WIDTH, 2.0))
     groups = (("Rest", "#BBBBBB", 2), (f"Top {HIGH_ERROR_FRAC:.0%}: direct only", E.MODEL_COLORS["direct"], 4),
               (f"Top {HIGH_ERROR_FRAC:.0%}: model only", E.MODEL_COLORS[E.PRIMARY[0]], 4),
@@ -449,7 +523,10 @@ def fig_error_overlap(pe: pd.DataFrame, k: int, rep: Report):
 
 
 def characterise_high_error(pe: pd.DataFrame, attrs: pd.DataFrame) -> pd.DataFrame:
-    """Compare top-10% error participants with the rest (direct and primary, k = 1 and 7)."""
+    """
+    Compare the top-10% error participants with the rest on clinical and recording variables, for the
+    direct estimate and the primary model at k = 1 and 7.
+    """
     variables = ["ref_mean", "ref_cv", "ref_pct_above_7_8", "ref_pct_above_10", "ref_max", "bmi", "age",
                  "is_female", "any_diagnosis", "glucose_related_diagnosis", "ref_coverage", "input_coverage",
                  "abs_shift_mean", "abs_shift_cv", "input_pct_above_10"]
@@ -470,7 +547,10 @@ def characterise_high_error(pe: pd.DataFrame, attrs: pd.DataFrame) -> pd.DataFra
 
 
 def trimmed_metrics(reg: pd.DataFrame, pe: pd.DataFrame) -> pd.DataFrame:
-    """MAE/RMSE after removing the top-x% error participants (own set, or the direct estimate's set)."""
+    """
+    Recompute MAE, RMSE and CCC after removing the highest-error participants, chosen from the method's
+    own errors or from those of the direct estimate (gap 0).
+    """
     rows = []
     reg0 = reg[reg["gap"] == 0]
     errors = pe.set_index(["target", "k", "model", "feature_set", "user_id"])["abs_error"].sort_index()
@@ -488,7 +568,10 @@ def trimmed_metrics(reg: pd.DataFrame, pe: pd.DataFrame) -> pd.DataFrame:
 
 
 def error_concentration(reg: pd.DataFrame, rep: Report):
-    """Deliverable 4: how concentrated are errors, on whom, and how robust are metrics to them."""
+    """
+    Deliverable 4: measure how concentrated the errors are, describe on whom they fall and how much they
+    affect the metrics. Save the related tables and figures and return the main tables.
+    """
     pe = E.participant_errors(reg[reg["gap"] == 0], ["target", "model", "feature_set", "k"])
     conc = concentration_table(pe)
     rep.table(conc, "error_concentration", "Share of total |error| and squared error from the top 5%/10% "
@@ -516,14 +599,19 @@ def error_concentration(reg: pd.DataFrame, rep: Report):
 # ---------------------------------------------------------------------------
 
 def kendalls_w(ranks: np.ndarray) -> float:
-    """Kendall's coefficient of concordance for a (raters x items) rank matrix."""
+    """
+    Compute Kendall's coefficient of concordance W from a (raters x items) rank matrix.
+    """
     m, n = ranks.shape
     s = ((ranks.sum(0) - m * (n + 1) / 2) ** 2).sum()
     return float(12 * s / (m ** 2 * (n ** 3 - n)))
 
 
 def split_consistency(reg: pd.DataFrame, methods, rep: Report):
-    """Deliverable 5: MAE across the 25 outer test folds, win rate vs direct, rank stability over repeats."""
+    """
+    Deliverable 5: assess how stable the results are across the 25 outer test folds (MAE spread and win
+    rate against the direct estimate) and across repeats (method ranks and Kendall's W), at gap 0.
+    """
     reg0 = reg[reg["gap"] == 0]
     fold = E.grouped_regression_metrics(reg0, BY + ["repeat", "fold"])
     base = fold[(fold["model"] == E.BASELINE[0]) & (fold["feature_set"] == E.BASELINE[1])]
@@ -554,7 +642,10 @@ def split_consistency(reg: pd.DataFrame, methods, rep: Report):
 
 
 def fig_fold_distribution(fold: pd.DataFrame, methods, rep: Report):
-    """Strip + box plots of per-fold MAE (top) and per-fold MAE difference vs direct (bottom)."""
+    """
+    Draw box and strip plots of the per-fold MAE (top) and of its difference with the direct estimate
+    (bottom), by method and k.
+    """
     learned = [m for m in methods if m not in (E.BASELINE, ("population_mean", "none"))]
     fig, axes = plt.subplots(2, 2, figsize=(FULL_WIDTH, 3.8), sharex=True)
     rng = np.random.default_rng(C.RANDOM_SEED)
@@ -596,7 +687,11 @@ def fig_fold_distribution(fold: pd.DataFrame, methods, rep: Report):
 # ---------------------------------------------------------------------------
 
 def minimum_days(point: pd.DataFrame, boot_df: pd.DataFrame, summary: pd.DataFrame, rep: Report):
-    """Deliverable 6: smallest k meeting a relative (vs k = 7) or absolute accuracy target, with uncertainty."""
+    """
+    Deliverable 6: find the smallest k meeting a relative criterion (MAE within 10% of the 7-day MAE) or
+    an absolute accuracy threshold, at gap 0, with bootstrap intervals on that k. Save the CSV and LaTeX
+    tables.
+    """
     p0, b0 = point[point["gap"] == 0], boot_df[boot_df["gap"] == 0]
     diff = E.paired_difference(b0, p0, BY, "k", {"k": 7})
     s = summary[summary["gap"] == 0].merge(diff, on=BY)
@@ -649,14 +744,19 @@ def minimum_days(point: pd.DataFrame, boot_df: pd.DataFrame, summary: pd.DataFra
 
 
 def _fmt_k(k, lo=None, hi=None) -> str:
-    """'3 [2, 5]', with '>7' when the criterion is not met within the longest window."""
+    """
+    Format a minimum number of days, optionally with its interval (for example '3 [2, 5]'). '>7' means
+    the criterion is not met within the longest window.
+    """
     def one(v):
         return f">{max(C.INPUT_LENGTHS)}" if not np.isfinite(v) else str(int(v))
     return one(k) if lo is None else f"{one(k)} [{one(lo)}, {one(hi)}]"
 
 
 def _minimum_days_latex(table: pd.DataFrame) -> pd.DataFrame:
-    """Formatted subset of the minimum-days table for the paper."""
+    """
+    Format the rows of the minimum-days table for the main methods, ready for the paper.
+    """
     rows = []
     for r in table[[m in E.HEADLINE for m in zip(table["model"], table["feature_set"])]].itertuples():
         digits = 2 if r.target == "ref_mean" else 1
@@ -675,7 +775,10 @@ def _minimum_days_latex(table: pd.DataFrame) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 
 def classification(clf: pd.DataFrame, boot: E.Bootstrap, rep: Report):
-    """Deliverable 7: AUCs with CIs vs k, ROC/PR curves, calibration, Brier and sensitivity at the cutoff."""
+    """
+    Deliverable 7: evaluate the high-CV classifiers. Save the metrics table with bootstrap CIs, the plot
+    of ROC-AUC, PR-AUC and Brier score against k, and the ROC, precision-recall and calibration figures.
+    """
     by = ["model", "feature_set", "k", "gap"]
     table = E.classification_table(clf, by, boot)
     rep.table(table, "classification_metrics", "High-CV classification (ref CV > training 75th percentile): "
@@ -705,7 +808,9 @@ def classification(clf: pd.DataFrame, boot: E.Bootstrap, rep: Report):
 
 
 def fig_roc_pr(clf: pd.DataFrame, methods, rep: Report):
-    """Pooled ROC and PR curves at k = 1 (dotted) and k = 7 (solid), gap 0."""
+    """
+    Plot the pooled ROC and precision-recall curves at k = 1 (dotted) and k = 7 (solid), at gap 0.
+    """
     fig, axes = plt.subplots(1, 2, figsize=(COL_WIDTH, 2.0))
     for m, fs in methods:
         st = E.method_style(m, fs)
@@ -733,7 +838,9 @@ def fig_roc_pr(clf: pd.DataFrame, methods, rep: Report):
 
 
 def fig_calibration(clf: pd.DataFrame, methods, rep: Report):
-    """Reliability diagrams of probabilistic classifiers at k = 1 and 7 (gap 0)."""
+    """
+    Plot reliability diagrams at k = 1 and 7 (gap 0) for the classifiers that output probabilities.
+    """
     prob_methods = [m for m in methods
                     if clf.loc[(clf["model"] == m[0]) & (clf["feature_set"] == m[1]), "is_probability"].all()]
     fig, axes = plt.subplots(1, 2, figsize=(COL_WIDTH, 1.9), sharey=True)
@@ -759,6 +866,9 @@ def fig_calibration(clf: pd.DataFrame, methods, rep: Report):
 # ---------------------------------------------------------------------------
 
 def _row(df: pd.DataFrame, **kw) -> pd.Series:
+    """
+    Return the first row of a DataFrame matching all the given column values.
+    """
     mask = np.logical_and.reduce([df[c] == v for c, v in kw.items()])
     return df[mask].iloc[0]
 
@@ -775,7 +885,10 @@ VARIABLE_LABELS = {
 
 
 def _describe_groups(r) -> str:
-    """'median a vs b (mean c vs d; Cliff's delta e)' or proportions for binary variables."""
+    """
+    Describe the difference between high-error participants and the rest for one variable, using
+    proportions for binary variables and medians and means otherwise.
+    """
     if r.kind == "binary":
         return f"{r.flagged:.0%} vs {r.rest:.0%} (OR {r.effect:.2f}, q={r.q_value:.2g})"
     return (f"median {r.flagged:.3g} vs {r.rest:.3g} (mean {r.flagged_mean:.3g} vs {r.rest_mean:.3g}; "
@@ -783,13 +896,18 @@ def _describe_groups(r) -> str:
 
 
 def _fmt_p(p: float, n_boot: int) -> str:
-    """Bootstrap p-value, bounded below by its resolution 2 / n_boot."""
+    """
+    Format a bootstrap p-value, reporting zero as below the bootstrap resolution 2 / n_boot.
+    """
     return f"p<{2 / n_boot:.2g}" if p == 0 else f"p={p:.3f}"
 
 
 def key_findings(summary, conc, overlap, chars, trimmed, fold_tab, ranks, min_days, clf_table,
                  n_boot: int) -> list[str]:
-    """Templated key findings with exact numbers (direct estimate vs the primary model)."""
+    """
+    Turn the result tables into templated sentences with exact numbers, mainly comparing the direct
+    estimate with the primary model.
+    """
     out = []
     pm, pf = E.PRIMARY
     bm, bf = E.BASELINE
@@ -861,7 +979,10 @@ def key_findings(summary, conc, overlap, chars, trimmed, fold_tab, ranks, min_da
 
 
 def summary_markdown(rep: Report, completeness_lines: list[str], n_boot: int) -> str:
-    """Markdown summary: how to read the results, key findings, artefact index, input completeness."""
+    """
+    Assemble the markdown summary: how to read the results, key findings, index of figures and tables,
+    input completeness and notes.
+    """
     lines = ["# Evaluation summary (generated by scripts/05_evaluate.py)", "",
              "## How to read these results", "",
              f"- Errors are prediction - observed; MAE/RMSE/bias pooled over all 5 repeats x 5 outer folds "
@@ -898,6 +1019,9 @@ def summary_markdown(rep: Report, completeness_lines: list[str], n_boot: int) ->
 # ---------------------------------------------------------------------------
 
 def parse_args():
+    """
+    Define and read the command-line options of the script.
+    """
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--pred-dir", type=Path, default=C.PREDICTIONS_DIR)
     ap.add_argument("--fig-dir", type=Path, default=C.FIGURES_DIR)
@@ -910,6 +1034,10 @@ def parse_args():
 
 
 def main():
+    """
+    Run the whole evaluation: load the predictions, add the inner-CV selected method, produce all
+    figures and tables, then print the summary and optionally save it to a file.
+    """
     args = parse_args()
     apply_paper_style()
     rep = Report(args.fig_dir, args.out_dir)

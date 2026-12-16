@@ -46,6 +46,9 @@ MODEL_ORDER = ["population_mean", "direct", "calibrated_direct", "ridge (period)
 
 
 def parse_args() -> argparse.Namespace:
+    """
+    Define and read the command-line options of the script.
+    """
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--quick", action="store_true", help="outer repeat 0 only (5 splits instead of 25)")
     parser.add_argument("--n-jobs", type=int, default=-1, help="parallel workers (one task per period x k x split)")
@@ -53,16 +56,25 @@ def parse_args() -> argparse.Namespace:
 
 
 def base_specs(target: str) -> list[M.ModelSpec]:
-    """Population mean, direct, calibrated direct and ridge on 'cgm' (= the period features here)."""
+    """
+    Return the model specifications for the population mean, direct, calibrated direct and ridge on
+    'cgm' (which corresponds to the period features here).
+    """
     return [s for s in M.regression_specs(target) if (s.name, s.feature_set) in BASE_MODELS]
 
 
 def ridge_specs(target: str) -> list[M.ModelSpec]:
+    """
+    Return only the ridge specification on the 'cgm' feature set.
+    """
     return [s for s in M.regression_specs(target) if (s.name, s.feature_set) == ("ridge", "cgm")]
 
 
 def run_one(table, period_cols, day_cols, period, k, repeat, fold, test_ids) -> pd.DataFrame:
-    """All models of one (period, k, outer split); returns their test-fold predictions."""
+    """
+    Run all models for one (period, k, outer split) and return their test-fold predictions. Ridge is run
+    with the period features alone and with the whole-day features added.
+    """
     frames = []
     runs = ((base_specs, period_cols, "period"), (ridge_specs, period_cols + day_cols, "period+day"))
     for specs_fn, cols, label in runs:
@@ -77,7 +89,10 @@ def run_one(table, period_cols, day_cols, period, k, repeat, fold, test_ids) -> 
 
 
 def split_target(df: pd.DataFrame) -> pd.DataFrame:
-    """'night|ref_mean' -> period 'night', target 'ref_mean'."""
+    """
+    Split a combined target name such as 'night|ref_mean' into period and target, and build a model
+    label that distinguishes the two ridge feature sets.
+    """
     parts = df["target"].str.split("|", n=1, expand=True)
     df = df.assign(period=parts[0], target=parts[1])
     df["model_label"] = df["model"].where(df["model"] != "ridge", "ridge (" + df["feature_set"] + ")")
@@ -85,7 +100,10 @@ def split_target(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def plot_error_vs_days(summary: pd.DataFrame):
-    """MAE vs k: one panel per period (columns) and target (rows), one line per model."""
+    """
+    Plot MAE against the number of input days, with one column per period, one row per target and one
+    line per model.
+    """
     targets = {"ref_mean": "mean glucose MAE (mmol/L)", "ref_cv": "CV MAE (% points)"}
     styles = {"population_mean": dict(color="0.6", linestyle=":"),
               "direct": dict(color="0.4", linestyle="--", marker="o"),
@@ -117,6 +135,10 @@ def plot_error_vs_days(summary: pd.DataFrame):
 
 
 def main():
+    """
+    Run the per-period analysis: build the period feature tables, fit all models in parallel over the
+    outer splits, then save the summaries, paired comparisons and figure.
+    """
     args = parse_args()
     cgm = load_cgm()
     eligible = P.eligible_participants(cgm)
