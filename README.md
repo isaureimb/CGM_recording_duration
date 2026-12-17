@@ -1,4 +1,4 @@
-# How many CGM days are enough?
+# Predicting Future Mean Glucose and Variability from 1–7 Days of CGM
 > **CS-433 | Machine Learning @ EPFL**  
 > Hosted by the **Digital Epidemiology Lab, EPFL** (Food & You cohort)  
 > **Authors:** Lila Reinhardt, Isaure Imberton, Laetitia Espinosa
