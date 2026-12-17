@@ -3,6 +3,10 @@
 \usepackage{hyperref}
 \usepackage{graphicx}
 \usepackage{float}
+% "Abstract." instead of the class default "Abstract---"
+\makeatletter
+\def\abstract{\normalfont\@IEEEabskeysecsize\bfseries\textit{\abstractname.}\ \relax\@IEEEgobbleleadPARNLSP}
+\makeatother
 \usepackage{booktabs}
 \usepackage{amsmath,amssymb}
 \usepackage{xcolor}
@@ -238,6 +242,6 @@ Glucose CV (\% points) & Population mean & 2.9 [2.8, 3.1] & 2.9 [2.8, 3.1] & 2.9
 \end{figure}
 
 \section{Use of AI Tools}
-We used an LLM assistant (Claude, Anthropic) as a programming and writing aid: to generate parts of the data pipeline, feature extraction, model benchmark and evaluation code, to explain and debug code, to write code documentation, and to draft parts of this report. All design decisions were discussed with the host lab. We reviewed the generated code, re-ran every script end to end, and checked every number reported here against the result files produced by the code. The authors take full responsibility for the content of this report.
+We used a large language model (LLM)-based assistant to support programming and writing: to carry out feature extraction, develop model evaluation and comparison tools, write the documentation, and improve the syntax of this report. All design decisions were discussed with the host laboratory. We reviewed the generated code, ran every script in its entirety, and checked all the figures presented here against the result files produced by the code. The authors take full responsibility for the content of this report.
 
 \end{document}

@@ -27,7 +27,9 @@ The code is not installed as a package: run every script from the repository roo
 
 ## Data
 
-The data are participant-level health records from the Food & You cohort. **They are not included in this repository** and must be downloaded from [this dataset](https://huggingface.co/datasets/lilarein/MLproject2). Place the two files at the repository root (default), or set `CGM_RAW_DIR` to their folder:
+The data are participant-level health records from the Food & You cohort. **They are not included in this repository.** They are stored in the Hugging Face dataset [lilarein/MLproject2](https://huggingface.co/datasets/lilarein/MLproject2), and `scripts/01_prepare_data.py` downloads them automatically into `data/` (git-ignored) if they are missing. If the dataset is private or gated, set a Hugging Face token first (`export HF_TOKEN=...` or `huggingface-cli login`).
+
+To use a copy you downloaded yourself, place the two files in `data/`; files that are already present are never downloaded again:
 
 | File | Content |
 |---|---|
@@ -41,7 +43,6 @@ The raw files and all derived participant-level data (`data/processed/`, `result
 Run the scripts in order from the repository root:
 
 ```sh
-export CGM_RAW_DIR=/path/to/raw/files      # only if the CSV files are not at the repository root
 PYTHONPATH=. python scripts/01_prepare_data.py          # ~30 s    cleaning, 12-day windows, targets, frozen splits, features
 PYTHONPATH=. python scripts/02_eda.py                   # ~5 s     sample flow, targets, drift plots, hourly heatmap
 PYTHONPATH=. python scripts/03_statistical_baselines.py # ~10 s    direct estimates, ICC / D formula, lag correlations, drift mixed model
@@ -86,8 +87,9 @@ Every random component uses seed 0, so reruns give identical numbers.
 ## Repository layout
 
 ```
-src/cgm_days/              shared library (installed in editable mode via pip install -e .)
-  config.py                paths, study-design constants, input_days(k, gap)
+data/                      raw CSV files (downloaded from Hugging Face if missing) and data/processed/ (git-ignored)
+src/cgm_days/              shared library (imported with PYTHONPATH=.)
+  config.py                paths, Hugging Face download of the raw data, study-design constants, input_days(k, gap)
   data.py                  loading, 15-min binning, 12-day window selection, covariates, frozen splits
   features.py              29 window features (incl. CONGA, MAGE, SD of rate of change, MODD) and targets
   stats.py                 variance components, ICC, Spearman-Brown, D formula, bootstrap, figure style
@@ -114,4 +116,4 @@ report/                    LaTeX source, bibliography and compiled PDF
 
 ## External libraries
 
-scikit-learn (Pedregosa et al., 2011), LightGBM (Ke et al., 2017), statsmodels (Seabold & Perktold, 2010), pandas, numpy, scipy, matplotlib, joblib, pyarrow. Metric definitions follow iglu (Broll et al., 2021).
+scikit-learn (Pedregosa et al., 2011), LightGBM (Ke et al., 2017), statsmodels (Seabold & Perktold, 2010), pandas, numpy, scipy, matplotlib, joblib, pyarrow, huggingface_hub (data download). Metric definitions follow iglu (Broll et al., 2021).

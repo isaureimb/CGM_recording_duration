@@ -8,4 +8,5 @@ lightgbm==4.6.0
 statsmodels==0.15.0
 matplotlib==3.11.2
 joblib==1.5.3
+huggingface_hub   # downloads the raw data if missing
 pytest==9.1.1   # only for tests/

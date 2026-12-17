@@ -1,6 +1,7 @@
 """Build all derived datasets in data/processed/: 12-day CGM windows, covariates, targets, splits, features.
 
-Usage: PYTHONPATH=. python scripts/01_prepare_data.py   (set CGM_RAW_DIR to the folder with the raw CSV files)
+Usage: PYTHONPATH=. python scripts/01_prepare_data.py
+(raw CSV files: see config.RAW_DIR; missing files are downloaded from Hugging Face)
 """
 
 from src.cgm_days import config as C

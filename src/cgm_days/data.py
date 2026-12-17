@@ -18,6 +18,7 @@ def load_raw_glucose() -> pd.DataFrame:
     Returns:
         DataFrame: one row per raw reading, read_at as a UTC-aware timestamp.
     """
+    C.ensure_raw_data()
     g = pd.read_csv(C.GLUCOSE_CSV)
     g["read_at"] = pd.to_datetime(g["read_at"], format="ISO8601", utc=True)
     return g.sort_values(["user_id", "read_at"]).reset_index(drop=True)
@@ -33,6 +34,7 @@ def load_metadata() -> pd.DataFrame:
     Returns:
         DataFrame: the raw metadata table.
     """
+    C.ensure_raw_data()
     return pd.read_csv(C.METADATA_CSV)
 
 
