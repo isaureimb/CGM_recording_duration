@@ -15,7 +15,7 @@ Report: [`report/report.pdf`](report/report.pdf) (source in `report/report.tex`)
 
 ## Setup
 
-Requires Python 3.10+. Create a virtual environment and install the dependencies:
+Requires Python 3.10+ (tested with Python 3.11). Create a virtual environment and install the dependencies:
 
 ```sh
 python -m venv .venv
@@ -42,13 +42,15 @@ Run the scripts in order from the repository root:
 
 ```sh
 export CGM_RAW_DIR=/path/to/raw/files      # only if the CSV files are not at the repository root
-PYTHONPATH=. python scripts/01_prepare_data.py          # cleaning, 12-day windows, targets, frozen splits, features
-PYTHONPATH=. python scripts/02_eda.py                   # sample flow, targets, drift plots, hourly heatmap
-PYTHONPATH=. python scripts/03_statistical_baselines.py # direct estimates, ICC / D formula, lag correlations, drift mixed model
-PYTHONPATH=. python scripts/04_train_models.py          # nested-CV benchmark of every model on 22 windows x 25 splits (slowest step), validation and learning curves
-PYTHONPATH=. python scripts/05_evaluate.py              # MAE/bias vs days with CIs, gap curves, error analysis
-PYTHONPATH=. python scripts/06_periods.py               # optional: same analysis per period of the day
+PYTHONPATH=. python scripts/01_prepare_data.py          # ~30 s    cleaning, 12-day windows, targets, frozen splits, features
+PYTHONPATH=. python scripts/02_eda.py                   # ~5 s     sample flow, targets, drift plots, hourly heatmap
+PYTHONPATH=. python scripts/03_statistical_baselines.py # ~10 s    direct estimates, ICC / D formula, lag correlations, drift mixed model
+PYTHONPATH=. python scripts/04_train_models.py          # ~35 min  nested-CV benchmark of every model on 22 windows x 25 splits, validation and learning curves
+PYTHONPATH=. python scripts/05_evaluate.py              # ~5 s     MAE/bias vs days with CIs, gap curves, error analysis
+PYTHONPATH=. python scripts/06_periods.py               # ~2.5 min optional: same analysis per period of the day
 ```
+
+Timings were measured on a MacBook with an Apple M4 chip (10 cores); scripts 04 and 06 use all cores. Script 05 needs the predictions written by script 04, and every script needs the outputs of script 01.
 
 Every random component uses seed 0, so reruns give identical numbers.
 
