@@ -27,7 +27,7 @@ The code is not installed as a package: run every script from the repository roo
 
 ## Data
 
-The data are participant-level health records from the Food & You cohort. **They are not included in this repository.** They are stored in the Hugging Face dataset [lilarein/MLproject2](https://huggingface.co/datasets/lilarein/MLproject2), and `scripts/01_prepare_data.py` downloads them automatically into `data/` (git-ignored) if they are missing. If the dataset is private or gated, set a Hugging Face token first (`export HF_TOKEN=...` or `huggingface-cli login`).
+The data are participant-level health records from the Food & You cohort. **They are not included in this repository.** They are stored in the Hugging Face dataset [lilarein/MLproject2](https://huggingface.co/datasets/lilarein/MLproject2), and `scripts/01_prepare_data.py` downloads them automatically into `data/` (git-ignored) if they are missing.
 
 To use a copy you downloaded yourself, place the two files in `data/`; files that are already present are never downloaded again:
 
