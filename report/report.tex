@@ -2,6 +2,7 @@
 
 \usepackage{hyperref}
 \usepackage{graphicx}
+\usepackage{float}
 \usepackage{booktabs}
 \usepackage{amsmath,amssymb}
 \usepackage{xcolor}
@@ -48,11 +49,11 @@ Continuous glucose monitors (CGMs) are increasingly used in nutrition studies of
 
 \textbf{Learned models.} All models use scikit-learn~\cite{pedregosa2011sklearn} pipelines with median imputation and, for ridge and the MLP, standardised inputs; all preprocessing is therefore fitted on training participants only. \emph{Ridge}: $\alpha\in\{10^{-2},10^{-1.5},\dots,10^{4}\}$; for CV the inner CV also chooses whether to model $\log$CV. \emph{Random forest}: 100 trees, max.\ features $\in\{0.2,0.5\}$, min.\ leaf size $\in\{3,10,25\}$. \emph{LightGBM}~\cite{ke2017lightgbm}: rounds $\in\{50,100,200\}$, leaves $\in\{2,4,15\}$, learning rate 0.05, row and column subsampling 0.8, min.\ 20 samples per leaf, L2 penalty 1. \emph{MLP}: one hidden layer of 16 units, Adam (learning rate $10^{-3}$), early stopping on 15\% of the training participants (patience 20), standardised target, weight decay $\alpha\in\{0.1,1,10\}$. Ridge and LightGBM are run on CGM features with and without covariates; random forest and MLP on CGM features only.
 
-\textbf{Evaluation protocol.} All methods use the same frozen splits: 5 repetitions of 5-fold cross-validation over \emph{participants}, so no participant is in both training and test data. Hyper-parameters are chosen by exhaustive grid search with an inner 5-fold CV on the outer training set (MAE), with the same seeded inner folds for every model of a split. To avoid selecting a model on test folds, ridge on CGM features was declared the primary model in advance; we also report an \emph{inner-CV selected} method that picks, in each outer split, the method with the best inner score (ridge in 242 of 250 split--target cases at $g=0$; the MLP was never selected). The median selected ridge penalty was $\alpha\approx30$, $\log$CV was preferred in 36\% of the CV splits, and the MLP chose the strongest weight decay ($\alpha=10$) in 246 of 250 splits. The random forest mostly used min.\ leaf size 3 (72\% of splits, max.\ features split evenly between 0.2 and 0.5), and LightGBM 4 leaves (59\%) with 100--200 rounds (96\%). The values selected in every split are in \texttt{results/models/hparams.csv}. We report MAE, bias and Lin's concordance correlation (CCC)~\cite{lin1989ccc}, with 95\% confidence intervals (CIs) from 1000 bootstrap resamples of participants; the same resamples are used for every method, so differences are paired. All random components use seed~0.
+\textbf{Evaluation protocol.} All methods use the same frozen splits: 5 repetitions of 5-fold cross-validation over \emph{participants}, so no participant is in both training and test data. Hyper-parameters are chosen by exhaustive grid search with an inner 5-fold CV on the outer training set (MAE), with the same seeded inner folds for every model of a split. To avoid selecting a model on test folds, ridge on CGM features was declared the primary model in advance; we also report an \emph{inner-CV selected} method that picks, in each outer split, the method with the best inner score (ridge in 242 of 250 split--target cases at $g=0$; the MLP was never selected). The median selected ridge penalty was $\alpha\approx30$, $\log$CV was preferred in 36\% of the CV splits, and the MLP chose the strongest weight decay ($\alpha=10$) in 246 of 250 splits. The choices of all models are summarised in Table~\ref{tab:hparams} (Appendix~B). We report MAE, bias and Lin's concordance correlation (CCC)~\cite{lin1989ccc}, with 95\% confidence intervals (CIs) from 1000 bootstrap resamples of participants; the same resamples are used for every method, so differences are paired. All random components use seed~0.
 
 \section{Results}
 \label{sec:results}
-\textbf{Glucose drifts over the wear period.} Daily mean glucose rises and daily CV falls across study days (Fig.~\ref{fig:heatmap}). In the mixed model, dropping study day costs far more fit than dropping weekday (likelihood-ratio $\chi^2=531$ vs.\ 57 for the mean, 1237 vs.\ 22 for CV). Two components stand out. First, a slow rise of $+0.024$\mmol/day over 24\,h and $+0.037$\mmol/day at night (00--04\,h), when nobody eats; the night-time rise is present in every start year. Second, early-morning excursions locked to study days 1, 2, 5 and 6, whatever the weekday, which raise the daily CV by 1.7 points [1.5, 1.9]; we hypothesise that these are standardised test meals of the study protocol. The true weekend effect is small ($-0.03$\mmol and $-0.25$ CV points).
+\textbf{Glucose drifts over the wear period.} Daily mean glucose rises and daily CV falls across study days (Fig.~\ref{fig:heatmap}). In the mixed model, dropping study day costs far more fit than dropping weekday (likelihood-ratio $\chi^2=531$ vs.\ 57 for the mean, 1237 vs.\ 22 for CV; Fig.~\ref{fig:drift}). Two components stand out. First, a slow rise of $+0.024$\mmol/day over 24\,h and $+0.037$\mmol/day at night (00--04\,h), when nobody eats; the night-time rise is present in every start year. Second, early-morning excursions locked to study days 1, 2, 5 and 6, whatever the weekday, which raise the daily CV by 1.7 points [1.5, 1.9]; we hypothesise that these are standardised test meals of the study protocol. The true weekend effect is small ($-0.03$\mmol and $-0.25$ CV points).
 
 \begin{figure}[t]
   \centering
@@ -70,12 +71,12 @@ Continuous glucose monitors (CGMs) are increasingly used in nutrition studies of
   \label{fig:reliability}
 \end{figure}
 
-\textbf{The direct estimate is biased; learned calibration fixes it.} Because of the drift, the direct estimate under-estimates mean glucose (bias $-0.05$ to $-0.11$\mmol) and over-estimates CV ($+0.3$ to $+2.7$ points). Adding days does not reduce its error, and for CV it is no better than ignoring the CGM and predicting the population mean (MAE 2.97 vs.\ 2.93 at $k=1$) and significantly worse for $k\ge3$ (3.22--3.34, Table~\ref{tab:main}). All learned models remove the bias (Fig.~\ref{fig:days}). Across the 25 outer folds, the MAE of ridge has a standard deviation of 0.021--0.023\mmol for the mean and 0.14--0.18 points for CV, larger than most differences between learned models; this is why all comparisons below are paired on the same participants. Compared with the direct estimate, ridge lowers the MAE of mean glucose by 0.021 [0.013, 0.030]\mmol at $k=1$ and 0.038 [0.028, 0.049] at $k=7$, and the MAE of CV by 0.76 [0.60, 0.93] and 1.38 [1.19, 1.57] points ($p<0.002$ for every $k$ and target). Most of this gain is bias correction: ridge improves on the one-variable calibration by only 0.003--0.011\mmol for the mean (significant for $k\ge3$) and by 0.09--0.16 CV points (significant at every $k$). Measured on the same splits, each addition changes the MAE as follows (mean glucose in \mmol; CV in points, over $k=1$--7). Calibrating the direct estimate: $-0.013$ to $-0.027$ and $-0.67$ to $-1.22$. Using all CGM features (ridge instead of calibration): $-0.003$ to $-0.011$ and $-0.09$ to $-0.16$. Adding covariates to ridge: $-0.001$ to $+0.001$ and $-0.004$ to $-0.028$. Replacing ridge by a random forest: $+0.006$ to $+0.014$ and $+0.06$ to $+0.11$; by LightGBM: $+0.011$ to $+0.014$ and $+0.03$ to $+0.07$; by the MLP: $+0.006$ to $+0.010$ and $+0.02$ to $+0.11$. The validation curves show ridge to be stable for $\alpha\le100$ (validation MAE within 0.002\mmol and 0.05 CV points at $k=1$), while LightGBM overfits beyond 100--200 rounds (training MAE keeps falling as validation MAE rises); the learning curves show that LightGBM needs several hundred training participants to reach the one-variable calibration, and for the mean only matches it with all $\approx$530 training participants.
+\textbf{The direct estimate is biased; learned calibration fixes it.} Because of the drift, the direct estimate under-estimates mean glucose (bias $-0.05$ to $-0.11$\mmol) and over-estimates CV ($+0.3$ to $+2.7$ points). Adding days does not reduce its error, and for CV it is no better than ignoring the CGM and predicting the population mean (MAE 2.97 vs.\ 2.93 at $k=1$) and significantly worse for $k\ge3$ (3.22--3.34, Table~\ref{tab:main}). All learned models remove the bias (Fig.~\ref{fig:days}). Across the 25 outer folds, the MAE of ridge has a standard deviation of 0.021--0.023\mmol for the mean and 0.14--0.18 points for CV, larger than most differences between learned models; this is why all comparisons below are paired on the same participants. Compared with the direct estimate, ridge lowers the MAE of mean glucose by 0.021 [0.013, 0.030]\mmol at $k=1$ and 0.038 [0.028, 0.049] at $k=7$, and the MAE of CV by 0.76 [0.60, 0.93] and 1.38 [1.19, 1.57] points ($p<0.002$ for every $k$ and target). Most of this gain is bias correction: ridge improves on the one-variable calibration by only 0.003--0.011\mmol for the mean (significant for $k\ge3$) and by 0.09--0.16 CV points (significant at every $k$). Measured on the same splits, each addition changes the MAE as follows (mean glucose in \mmol; CV in points, over $k=1$--7). Calibrating the direct estimate: $-0.013$ to $-0.027$ and $-0.67$ to $-1.22$. Using all CGM features (ridge instead of calibration): $-0.003$ to $-0.011$ and $-0.09$ to $-0.16$. Adding covariates to ridge: $-0.001$ to $+0.001$ and $-0.004$ to $-0.028$. Replacing ridge by a random forest: $+0.006$ to $+0.014$ and $+0.06$ to $+0.11$; by LightGBM: $+0.011$ to $+0.014$ and $+0.03$ to $+0.07$; by the MLP: $+0.006$ to $+0.010$ and $+0.02$ to $+0.11$. The validation curves (Fig.~\ref{fig:val}) show ridge to be stable for $\alpha\le100$ (validation MAE within 0.002\mmol and 0.05 CV points at $k=1$), while LightGBM overfits beyond 100--200 rounds (training MAE keeps falling as validation MAE rises); the learning curves (Fig.~\ref{fig:learn}) show that LightGBM needs several hundred training participants to reach the one-variable calibration, and for the mean only matches it with all $\approx$530 training participants.
 
 \begin{table}[t]
 \centering
 \footnotesize
-\caption{MAE at gap 0 (5$\times$5-fold participant-level CV). Mean glucose in mmol/L, CV in percentage points. Bold: primary model, fixed in advance. 95\% CIs are about $\pm0.013$\,mmol/L and $\pm0.14$ CV points (full table with CIs in the repository).}
+\caption{MAE at gap 0 (5$\times$5-fold participant-level CV). Mean glucose in mmol/L, CV in percentage points. Bold: primary model, fixed in advance. 95\% CIs are about $\pm0.013$\,mmol/L and $\pm0.14$ CV points (full table with CIs: Table~\ref{tab:full}).}
 \label{tab:main}
 \setlength{\tabcolsep}{4pt}
 \begin{tabular}{lcccccc}
@@ -104,9 +105,9 @@ Inner-CV selected  & 0.211 & 0.196 & 0.204 & 2.18 & 2.05 & 1.89 \\
   \label{fig:days}
 \end{figure}
 
-\textbf{How many days?} With ridge, the MAE of mean glucose is lowest at $k=3$--5 (0.195\mmol) and essentially flat from $k=2$ (0.199); it is below 0.2\mmol, about 0.09 percentage points of the glucose management indicator, for $k=2$--5. For CV, the error keeps decreasing up to $k=7$ (2.21 $\to$ 1.90 points) and reaches 2 points, about half the between-person SD, at $k=5$. Recency matters for the mean but hardly for CV: leaving a gap before the reference period steadily degrades mean-glucose predictions (ridge, $k=1$: 0.211 at $g=0$ to 0.285 at $g=6$), consistent with the drift, whereas ridge CV errors stay between 2.21 and 2.46.
+\textbf{How many days?} With ridge, the MAE of mean glucose is lowest at $k=3$--5 (0.195\mmol) and essentially flat from $k=2$ (0.199); it is below 0.2\mmol, about 0.09 percentage points of the glucose management indicator, for $k=2$--5. For CV, the error keeps decreasing up to $k=7$ (2.21 $\to$ 1.90 points) and reaches 2 points, about half the between-person SD, at $k=5$. Recency matters for the mean but hardly for CV: leaving a gap before the reference period steadily degrades mean-glucose predictions (ridge, $k=1$: 0.211 at $g=0$ to 0.285 at $g=6$; Fig.~\ref{fig:gap}), consistent with the drift, whereas ridge CV errors stay between 2.21 and 2.46.
 
-\textbf{Who carries the error?} Errors are moderately concentrated: the 10\% worst-predicted participants carry 28--32\% of the total absolute error and 45--59\% of the squared error. Removing the 5\% participants with the largest direct-estimate error lowers ridge's $k=7$ MAE from 0.204 to 0.181\mmol (CV: 1.90 to 1.76), and the ranking of methods does not change. For the mean, the badly predicted participants are those whose glucose genuinely changed between input and reference (median $|\text{input}-\text{reference}|$ 0.57 vs.\ 0.17\mmol, Cliff's $\delta=0.83$). For CV, they have a higher reference CV (median 18.3 vs.\ 14.0\%) and more time above 10\mmol (mean 0.99 vs.\ 0.10\%, Benjamini--Hochberg $q<10^{-3}$): through shrinkage towards the cohort mean, ridge under-predicts the most variable participants (Fig.~\ref{fig:scatter}). Permutation importance confirms the model's logic: level features (mean, daytime mean, quantiles) drive the mean prediction, and variability features (CONGA$_1$ at $k=1$, upper quantiles and IQR at $k=7$) drive the CV prediction.
+\textbf{Who carries the error?} Errors are moderately concentrated (Fig.~\ref{fig:conc}): the 10\% worst-predicted participants carry 28--32\% of the total absolute error and 45--59\% of the squared error. Removing the 5\% participants with the largest direct-estimate error lowers ridge's $k=7$ MAE from 0.204 to 0.181\mmol (CV: 1.90 to 1.76), and the ranking of methods does not change. For the mean, the badly predicted participants are those whose glucose genuinely changed between input and reference (median $|\text{input}-\text{reference}|$ 0.57 vs.\ 0.17\mmol, Cliff's $\delta=0.83$). For CV, they have a higher reference CV (median 18.3 vs.\ 14.0\%) and more time above 10\mmol (mean 0.99 vs.\ 0.10\%, Benjamini--Hochberg $q<10^{-3}$): through shrinkage towards the cohort mean, ridge under-predicts the most variable participants (Fig.~\ref{fig:scatter}). Permutation importance confirms the model's logic: level features (mean, daytime mean, quantiles) drive the mean prediction, and variability features (CONGA$_1$ at $k=1$, upper quantiles and IQR at $k=7$) drive the CV prediction.
 
 \begin{figure}[t]
   \centering
@@ -130,8 +131,113 @@ In this cohort, the limiting factor of short CGM recordings is not day-to-day no
 \bibliographystyle{IEEEtran}
 \bibliography{references}
 
-\appendix
-\section*{Use of AI Tools}
+\clearpage
+\onecolumn
+\raggedbottom
+\appendices
+
+\section{Drift over the wear period}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.45\textwidth]{stats_drift_model.png}
+  \caption{Fixed effects of the linear mixed model of daily metrics (participant random intercept), relative to study day~1 and Monday, with 95\% CIs. Top: daily mean glucose over 24\,h and at night (00--04\,h); bottom: daily CV. Shaded: reference days 8--12. The study-day effects (a slow rise of the mean, CV peaks on the test-meal days 5--6, then a fall) are much larger than the weekday effects.}
+  \label{fig:drift}
+\end{figure}
+
+\section{Model selection}
+
+\begin{table}[H]
+\centering
+\footnotesize
+\caption{Hyper-parameter grids and values selected by the inner CV, as a share of the 250 outer fits at $g=0$ (2 targets $\times$ 5 values of $k$ $\times$ 25 splits). ``log CV'': share of the 125 CV fits that modelled $\log$CV; ``leaf'': minimum leaf size; ``features'': max.\ features. Per-split values: \texttt{results/models/hparams.csv}.}
+\label{tab:hparams}
+\setlength{\tabcolsep}{2.5pt}
+\resizebox{\textwidth}{!}{\begin{tabular}{lll}
+\toprule
+Model & Grid & Selected \\
+\midrule
+Ridge (CGM) & $\alpha$: 13 values, $10^{-2}$ to $10^{4}$; log CV & $\alpha=10^{1.5}$ 58\%, 10: 18\%, 100: 17\%; log CV 36\% \\
+Ridge (CGM+cov.) & same & $\alpha=10^{1.5}$ 55\%, 100: 30\%, 10: 10\%; log CV 27\% \\
+Random forest & max.\ features $\{0.2,0.5\}$, leaf $\{3,10,25\}$ & leaf 3: 72\%, 10: 28\%; features 0.2: 51\%, 0.5: 49\% \\
+LightGBM (CGM) & rounds $\{50,100,200\}$, leaves $\{2,4,15\}$, log CV & leaves 4: 59\%, 2: 34\%, 15: 7\%; rounds 100: 52\%, 200: 44\%; log CV 94\% \\
+LightGBM (CGM+cov.) & same & leaves 4: 59\%, 2: 30\%, 15: 11\%; rounds 100: 54\%, 200: 41\%; log CV 97\% \\
+MLP & weight decay $\{0.1,1,10\}$ & 10: 98\%, 1: 1\% \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.75\textwidth]{models_validation_curves.png}
+  \caption{Validation curves (training and validation MAE against the main hyper-parameter, outer folds of the first repeat, $g=0$, CGM+covariates; band: $\pm1$ SD over folds). Ridge is stable for $\alpha\le100$; LightGBM overfits beyond 100--200 rounds, as its training error keeps falling while its validation error rises.}
+  \label{fig:val}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.75\textwidth]{models_learning_curves.png}
+  \caption{Learning curves: outer-test MAE against the number of training participants (first repeat, $g=0$; band: $\pm1$ SD over folds; dotted: direct estimate). Ridge flattens after about 200 participants for the mean and keeps improving slightly for CV; LightGBM needs several hundred participants to reach the one-variable calibration.}
+  \label{fig:learn}
+\end{figure}
+
+\section{Additional results}
+
+\begin{table}[H]
+\centering
+\footnotesize
+\caption{MAE [95\% participant-bootstrap CI] by number of input days ($g=0$), pooled over 5 repeats of 5-fold CV.}
+\label{tab:full}
+\begin{tabular}{llccc}
+\toprule
+Target & Method & $k=1$ & $k=3$ & $k=7$ \\
+\midrule
+Mean glucose (mmol/L) & Population mean & 0.43 [0.40, 0.46] & 0.43 [0.40, 0.46] & 0.43 [0.40, 0.46] \\
+ & Direct & 0.23 [0.22, 0.25] & 0.22 [0.20, 0.23] & 0.24 [0.23, 0.26] \\
+ & Calibrated direct & 0.21 [0.20, 0.23] & 0.20 [0.19, 0.21] & 0.21 [0.20, 0.23] \\
+ & Ridge (CGM) & 0.21 [0.20, 0.22] & 0.19 [0.18, 0.21] & 0.20 [0.19, 0.22] \\
+ & Ridge (CGM+cov.) & 0.21 [0.20, 0.22] & 0.20 [0.18, 0.21] & 0.20 [0.19, 0.22] \\
+ & Random forest (CGM) & 0.22 [0.20, 0.23] & 0.20 [0.19, 0.22] & 0.21 [0.20, 0.23] \\
+ & LightGBM (CGM) & 0.22 [0.21, 0.24] & 0.21 [0.19, 0.22] & 0.22 [0.20, 0.23] \\
+ & LightGBM (CGM+cov.) & 0.22 [0.21, 0.24] & 0.21 [0.19, 0.22] & 0.22 [0.20, 0.23] \\
+ & MLP (CGM) & 0.22 [0.21, 0.23] & 0.20 [0.19, 0.22] & 0.21 [0.20, 0.23] \\
+ & Inner-CV selected & 0.21 [0.20, 0.22] & 0.20 [0.18, 0.21] & 0.20 [0.19, 0.22] \\
+Glucose CV (\% points) & Population mean & 2.9 [2.8, 3.1] & 2.9 [2.8, 3.1] & 2.9 [2.8, 3.1] \\
+ & Direct & 3.0 [2.8, 3.2] & 3.3 [3.2, 3.5] & 3.3 [3.1, 3.5] \\
+ & Calibrated direct & 2.3 [2.1, 2.4] & 2.2 [2.1, 2.3] & 2.1 [1.9, 2.2] \\
+ & Ridge (CGM) & 2.2 [2.1, 2.3] & 2.0 [1.9, 2.2] & 1.9 [1.8, 2.0] \\
+ & Ridge (CGM+cov.) & 2.2 [2.0, 2.3] & 2.0 [1.9, 2.2] & 1.9 [1.8, 2.0] \\
+ & Random forest (CGM) & 2.3 [2.1, 2.4] & 2.1 [2.0, 2.3] & 2.0 [1.9, 2.1] \\
+ & LightGBM (CGM) & 2.3 [2.1, 2.4] & 2.1 [2.0, 2.3] & 2.0 [1.8, 2.1] \\
+ & LightGBM (CGM+cov.) & 2.2 [2.1, 2.4] & 2.1 [2.0, 2.2] & 2.0 [1.8, 2.1] \\
+ & MLP (CGM) & 2.3 [2.2, 2.5] & 2.1 [1.9, 2.2] & 1.9 [1.8, 2.1] \\
+ & Inner-CV selected & 2.2 [2.0, 2.3] & 2.1 [1.9, 2.2] & 1.9 [1.8, 2.0] \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.5\textwidth]{eval_gap_curves.png}
+  \caption{MAE against the gap $g$ between the input window and the reference period, for the direct estimate and ridge (95\% CIs). For the mean, the error grows with the gap (drift); for CV, ridge errors barely change.}
+  \label{fig:gap}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.5\textwidth]{eval_error_concentration.png}
+  \caption{Concentration of the error: share of the total absolute error carried by the worst-predicted participants (dashed line: 10\%; diagonal: equal errors).}
+  \label{fig:conc}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{periods_error_vs_days.png}
+  \caption{Same analysis per period of the day (night 00--06\,h, morning 06--12\,h, afternoon 12--18\,h, evening 18--24\,h): targets, direct estimates and ridge features are computed from that period only (a period-day counts when 75\% of its bins are present); ``period+day'' adds the whole-day features. The morning CV, which contains the test-meal excursions, does not improve with more days.}
+  \label{fig:periods}
+\end{figure}
+
+\section{Use of AI Tools}
 We used an LLM assistant (Claude, Anthropic) as a programming and writing aid: to generate parts of the data pipeline, feature extraction, model benchmark and evaluation code, to explain and debug code, to write code documentation, and to draft parts of this report. All design decisions were discussed with the host lab. We reviewed the generated code, re-ran every script end to end, and checked every number reported here against the result files produced by the code. The authors take full responsibility for the content of this report.
 
 \end{document}
