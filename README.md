@@ -1,11 +1,11 @@
 # How many CGM days are enough?
 > **CS-433 | Machine Learning @ EPFL**  
-> Project in collaboration with the **Food & You** lab  
+> Hosted by the **Digital Epidemiology Lab, EPFL** (Food & You cohort)  
 > **Authors:** Lila Reinhardt, Isaure Imberton, Laetitia Espinosa
 
 ## Introduction
 
-The project predicts each participant's **mean glucose** and **glucose coefficient of variation (CV)** over a fixed reference period (study days 8–12) from a short continuous glucose monitoring (CGM) recording of k ∈ {1, 2, 3, 5, 7} preceding days. Input windows end immediately before day 8 or leave a gap of g days. It compares direct estimates, statistical reliability baselines and learned models (ridge, random forest, LightGBM), and analyses where and why prediction errors occur.
+The project predicts each participant's **mean glucose** and **glucose coefficient of variation (CV)** over a fixed reference period (study days 8–12) from a short continuous glucose monitoring (CGM) recording of k ∈ {1, 2, 3, 5, 7} preceding days. Input windows end immediately before day 8 or leave a gap of g days. It compares direct estimates, statistical reliability baselines and learned models (ridge, random forest, LightGBM, a small neural network (MLP)), and analyses where and why prediction errors occur.
 
 Report: [`report/report.pdf`](report/report.pdf) (source in `report/report.tex`).
 
@@ -15,45 +15,55 @@ Report: [`report/report.pdf`](report/report.pdf) (source in `report/report.tex`)
 
 ## Setup
 
-Requires Python 3.10+ (tested on Python 3.10–3.12). Create a virtual environment and install the dependencies and local package in editable mode:
+Requires Python 3.10+. Create a virtual environment and install the dependencies:
 
 ```sh
 python -m venv .venv
 source .venv/bin/activate        # On Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-pip install -e . 
 ```
+
+The code is not installed as a package: run every script from the repository root with `PYTHONPATH=.` (see below).
 
 ## Data
 
-The data are participant-level health records from the Food & You cohort. **They are not included in this repository** and must be downloaded from [this dataset](https://huggingface.co/datasets/lilarein/MLproject2). Place the two files in the `data/` folder at the repository root, or point `CGM_RAW_DIR` to their folder:
+The data are participant-level health records from the Food & You cohort. **They are not included in this repository** and must be downloaded from [this dataset](https://huggingface.co/datasets/lilarein/MLproject2). Place the two files at the repository root (default), or set `CGM_RAW_DIR` to their folder:
 
 | File | Content |
 |---|---|
 | `glucose.csv` | `read_at`, `user_id`, `val`: FreeStyle Libre readings in mmol/L, ~15-min interval |
 | `metadata.csv` | One row per participant: cohort, demographics, anthropometrics, questionnaire answers |
 
-All derived participant-level data (`data/processed/`, `results/predictions/`) are git-ignored; only aggregated results and figures are versioned.
+The raw files and all derived participant-level data (`data/processed/`, `results/predictions/`) are git-ignored; only aggregated results and figures are versioned.
 
 ## Reproducing the results
 
 Run the scripts in order from the repository root:
 
 ```sh
-python scripts/01_prepare_data.py          # ~20 s   cleaning, 12-day windows, targets, frozen splits, features
-python scripts/02_eda.py                   # ~10 s   sample flow, cohort table, drift plots
-python scripts/03_statistical_baselines.py # ~20 s   direct estimates, ICC / D formula, sampling designs, drift mixed model
-python scripts/04_train_models.py          # ~25 min nested-CV benchmark of every model on 22 windows x 25 splits
-python scripts/05_evaluate.py              # ~20 s   error analysis, CIs, minimum-days table, classification`
-
-Useful options:
-- `04_train_models.py --quick` runs only gap 0 and one CV repeat (a few minutes).
-- `04_train_models.py --skip-benchmark` recomputes summaries from saved predictions.
-- `04_train_models.py --start-year-sensitivity` runs the start-year sensitivity analysis only.
-- `05_evaluate.py --summary PATH` saves a markdown summary of every result with exact numbers.
+export CGM_RAW_DIR=/path/to/raw/files      # only if the CSV files are not at the repository root
+PYTHONPATH=. python scripts/01_prepare_data.py          # cleaning, 12-day windows, targets, frozen splits, features
+PYTHONPATH=. python scripts/02_eda.py                   # sample flow, targets, drift plots, hourly heatmap
+PYTHONPATH=. python scripts/03_statistical_baselines.py # direct estimates, ICC / D formula, lag correlations, drift mixed model
+PYTHONPATH=. python scripts/04_train_models.py          # nested-CV benchmark of every model on 22 windows x 25 splits (slowest step), validation and learning curves
+PYTHONPATH=. python scripts/05_evaluate.py              # MAE/bias vs days with CIs, gap curves, error analysis
+PYTHONPATH=. python scripts/06_periods.py               # optional: same analysis per period of the day
+```
 
 Every random component uses seed 0, so reruns give identical numbers.
-```
+
+### Where each element of the report comes from
+
+| Report | File | Produced by |
+|---|---|---|
+| Fig. 1 (drift heatmap) | `figures/stats_hourly_heatmap.png` | `02_eda.py` |
+| Fig. 2 (reliability) | `figures/stats_reliability.png` | `03_statistical_baselines.py` |
+| Fig. 3 (MAE vs days) | `figures/eval_error_vs_days.png` | `05_evaluate.py` |
+| Fig. 4 (observed vs predicted CV) | `figures/eval_scatter_ref_cv.png` | `05_evaluate.py` |
+| Table I (MAE at gap 0) | `results/evaluation/regression_metrics.csv` (with CIs: `results/evaluation/table_mae_by_k.tex`) | `05_evaluate.py` |
+| Selected hyper-parameters | `results/models/hparams.csv` | `04_train_models.py` |
+| Fold standard deviations | `results/models/summary_regression.csv` | `04_train_models.py` |
+| Validation and learning curves | `figures/models_validation_curves.png`, `figures/models_learning_curves.png` | `04_train_models.py` |
 
 ## Study design
 
@@ -79,25 +89,27 @@ src/cgm_days/              shared library (installed in editable mode via pip in
   data.py                  loading, 15-min binning, 12-day window selection, covariates, frozen splits
   features.py              29 window features (incl. CONGA, MAGE, SD of rate of change, MODD) and targets
   stats.py                 variance components, ICC, Spearman-Brown, D formula, bootstrap, figure style
-  models.py                model zoo and nested cross-validation (regression + high-CV classification)
+  models.py                model zoo (incl. a small MLP) and nested cross-validation
+  periods.py               features and targets per period of the day (night, morning, afternoon, evening)
   model_diagnostics.py     validation and learning curves
-  evaluation.py            metrics, paired bootstrap, error concentration, minimum-days table
-scripts/01..05_*.py        pipeline steps (see above)
+  evaluation.py            metrics, paired bootstrap, error concentration
+scripts/01..06_*.py        pipeline steps (see above)
+tests/test_features.py     checks of CONGA, SD of rate of change, MAGE and MODD on synthetic signals
 results/
   stats/                   statistical baselines and EDA tables
   predictions/             out-of-fold predictions of every model (participant-level: git-ignored, regenerate with 04)
-  models/                  per-fold metrics, summaries, selected hyper-parameters, importances
+  models/                  summaries, selected hyper-parameters, importances
   evaluation/              error analysis tables (+ LaTeX tables used in the report)
-figures/                   all figures (PDF + PNG); prefixes stats_, models_, eval_
+figures/                   all figures (PNG); prefixes stats_, models_, eval_, periods_
 report/                    LaTeX source, bibliography and compiled PDF
 ```
 
 ## Notes on implementation
 
-- **Glycaemic variability metrics.** CONGA, MAGE and the SD of the rate of change follow the definitions of the R package [iglu](https://irinagain.github.io/iglu/) (Broll et al., 2021). We re-implemented them in Python (`features.py`) because `iglu-py` only wraps the R package and needs a working R installation. The implementations are checked on synthetic signals with known values.
+- **Glycaemic variability metrics.** CONGA, MAGE and the SD of the rate of change follow the definitions of the R package [iglu](https://irinagain.github.io/iglu/) (Broll et al., 2021). We re-implemented them in Python (`features.py`) because `iglu-py` only wraps the R package and needs a working R installation. The implementations are checked on synthetic signals with known values in `tests/test_features.py` (run `PYTHONPATH=. python -m pytest tests/`, requires `pytest`).
 - **Fasting glucose.** Meal timestamps were not used, so fasting glucose is approximated by the 04:00–06:00 mean.
-- **Model selection.** Ridge (CGM features) and L2 logistic regression are the primary models, declared in advance. An "inner-CV selected" method picks the best model per split using training data only. Test folds are never used for selection.
+- **Model selection.** Ridge on CGM features is the primary model, declared in advance. An "inner-CV selected" method picks the best model per split using training data only. Test folds are never used for selection.
 
 ## External libraries
 
-scikit-learn (Pedregosa et al., 2011), LightGBM (Ke et al., 2017), statsmodels (Seabold & Perktold, 2010), pandas, numpy, scipy, matplotlib, seaborn. Metric definitions follow iglu (Broll et al., 2021).
+scikit-learn (Pedregosa et al., 2011), LightGBM (Ke et al., 2017), statsmodels (Seabold & Perktold, 2010), pandas, numpy, scipy, matplotlib, joblib, pyarrow. Metric definitions follow iglu (Broll et al., 2021).

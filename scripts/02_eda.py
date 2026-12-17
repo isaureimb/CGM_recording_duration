@@ -1,6 +1,6 @@
-"""Exploratory analysis: sample flow, cohort description, targets, drift over study days, coverage.
+"""Exploratory analysis: sample flow, targets, drift over study days, hourly heatmap.
 
-Writes results/stats/*.csv and figures/stats_*.{pdf,png}.
+Writes results/stats/*.csv and figures/stats_*.png.
 Usage: PYTHONPATH=. python scripts/02_eda.py
 """
 
@@ -11,7 +11,7 @@ import pandas as pd
 from src.cgm_days import config as C
 from src.cgm_days import stats as S
 from src.cgm_days.data import (bin_readings, clean_readings, first_complete_run, load_cgm, load_metadata,
-                           load_participants, load_raw_glucose, local_date)
+                           load_raw_glucose, local_date)
 from src.cgm_days.features import load_targets
 
 
@@ -48,47 +48,6 @@ def sample_flow() -> pd.DataFrame:
     return pd.DataFrame(steps, columns=["step", "n"])
 
 
-def _describe_continuous(x: pd.Series) -> dict:
-    """Summary statistics of one numeric variable (n, mean, SD, median, quartiles, min, max), ignoring NaN."""
-    x = x.dropna()
-    return {"n": len(x), "mean": x.mean(), "sd": x.std(), "median": x.median(),
-            "q25": x.quantile(0.25), "q75": x.quantile(0.75), "min": x.min(), "max": x.max()}
-
-
-def participant_characteristics(p: pd.DataFrame, t: pd.DataFrame) -> pd.DataFrame:
-    """Cohort description (Table 1) from the covariates `p` and the targets `t`.
-
-    Numeric variables: mean, SD, median and IQR. Categorical variables: counts and
-    percentages. BMI class, reported diabetes and window start year/weekday are
-    derived here.
-
-    Returns:
-        DataFrame: one row per variable (and level).
-    """
-    p = p.merge(t, on="user_id")
-    rows = []
-    continuous = {"age [y]": "age", "BMI [kg/m2]": "bmi", "waist [cm]": "waist", "waist-hip ratio": "waist_hip_ratio",
-                  "ref. mean glucose [mmol/L]": "ref_mean", "ref. glucose CV [%]": "ref_cv"}
-    for label, col in continuous.items():
-        rows.append({"variable": label, "level": "", **_describe_continuous(p[col])})
-    n = len(p)
-    diseases = p["diagnosed_diseases"].fillna("")
-    categorical = {
-        "sex": p["is_female"].map({1.0: "female", 0.0: "male"}),
-        "BMI class": pd.cut(p["bmi"], [0, 18.5, 25, 30, np.inf], right=False,
-                            labels=["<18.5", "18.5-25", "25-30", ">=30"]).astype(str),
-        "smoking": p["smoking"], "self-rated health": p["health_state"],
-        "employed": p["is_employed"].astype(str),
-        "reported diabetes (type 1/2)": diseases.str.contains("type_one_diabetes|type_two_diabetes").map({True: "yes", False: "no"}),
-        "window start year": p["window_start"].dt.year.astype(str),
-        "window start weekday": p["window_start"].dt.day_name(),
-    }
-    for label, s in categorical.items():
-        for level, cnt in s.value_counts().sort_index().items():
-            rows.append({"variable": label, "level": level, "n": cnt, "pct": 100 * cnt / n})
-    return pd.DataFrame(rows)
-
-
 def by_study_day(daily: pd.DataFrame) -> pd.DataFrame:
     """Population average of the daily metrics for each study day, with a 95% CI (1.96 x SE).
 
@@ -102,11 +61,6 @@ def by_study_day(daily: pd.DataFrame) -> pd.DataFrame:
     out = g.mean().add_suffix("_avg").join(g.sem().mul(1.96).add_suffix("_ci95"))
     out["frac_weekend"] = daily.groupby("day")["weekend"].mean()
     return out.reset_index()
-
-
-def coverage_table(daily: pd.DataFrame) -> pd.DataFrame:
-    """Distribution of daily coverage across participants for each study day (incl. 5th percentile and median)."""
-    return daily.groupby("day")["coverage"].describe(percentiles=[0.05, 0.5]).reset_index()
 
 
 def plot_targets(t: pd.DataFrame):
@@ -186,20 +140,18 @@ def plot_hourly_heatmap(hourly: pd.DataFrame):
 def main():
     """Load the processed data, then save the EDA tables (results/stats/) and figures (figures/)."""
     S.apply_paper_style()
-    cgm, participants, targets = load_cgm(), load_participants(), load_targets()
+    cgm, targets = load_cgm(), load_targets()
     daily = S.daily_summary(cgm)
 
     flow = sample_flow()
     S.save_table(flow, "sample_flow")
     print(flow.to_string(index=False))
 
-    S.save_table(participant_characteristics(participants, targets), "participant_characteristics")
     S.save_table(targets[["ref_mean", "ref_cv"]].describe(percentiles=[0.05, 0.25, 0.5, 0.75, 0.95])
                  .T.rename_axis("target").reset_index(), "targets_summary")
 
     day_tab = by_study_day(daily)
     S.save_table(day_tab, "by_study_day")
-    S.save_table(coverage_table(daily), "coverage_by_study_day")
     print(day_tab.round(3).to_string(index=False))
     print(f"overall coverage: mean {daily['coverage'].mean():.3f}, min {daily['coverage'].min():.3f}")
 

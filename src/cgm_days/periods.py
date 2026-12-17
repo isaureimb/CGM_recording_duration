@@ -66,7 +66,7 @@ def eligible_participants(cgm: pd.DataFrame) -> dict[str, np.ndarray]:
 def sample_flow(cgm: pd.DataFrame) -> pd.DataFrame:
     """Sample-flow table per period: number of participants and share of complete period-days.
 
-    Aggregated counts only; saved by scripts/07_periods.py.
+    Aggregated counts only; saved by scripts/06_periods.py.
 
     Returns:
         DataFrame: one row per period.

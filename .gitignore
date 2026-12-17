@@ -113,3 +113,9 @@ outputs/
 .idea/
 __MACOSX/
 .DS_Store
+
+# participant-level data: never commit
+/glucose.csv
+/metadata.csv
+results/predictions/
+*.parquet

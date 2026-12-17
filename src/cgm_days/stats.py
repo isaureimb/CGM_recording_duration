@@ -1,7 +1,6 @@
 """Statistical baselines without learning (reliability, day resampling) and shared figure style."""
 
 
-from itertools import combinations
 from pathlib import Path
 
 import matplotlib as mpl
@@ -234,27 +233,6 @@ def random_day_split_correlations(N, S, SS, ks, k_ref, n_rep, rng) -> pd.DataFra
     return pd.DataFrame(rows)
 
 
-def day_subsets(days, ks):
-    """List every subset of `days` of each size in `ks`.
-
-    Used to compare all ways of choosing k input days, e.g. consecutive days versus
-    days spread over the period.
-
-    Parameters:
-        days (iterable of int): candidate days, in increasing order.
-        ks (iterable of int): subset sizes.
-
-    Returns:
-        DataFrame: one row per subset with k, days (tuple) and consecutive (True if
-        the days form a block without holes).
-    """
-    out = []
-    for k in ks:
-        for sub in combinations(days, k):
-            out.append({"k": k, "days": sub, "consecutive": sub[-1] - sub[0] == k - 1})
-    return pd.DataFrame(out)
-
-
 def lag_correlations(Y: np.ndarray) -> pd.DataFrame:
     """Mean correlation of a daily metric between two days, as a function of their distance.
 
@@ -274,41 +252,6 @@ def lag_correlations(Y: np.ndarray) -> pd.DataFrame:
     R = pd.DataFrame(Y).corr().to_numpy()
     d = Y.shape[1]
     return pd.DataFrame([{"lag": lag, "corr": np.mean(np.diag(R, lag)), "n_pairs": d - lag} for lag in range(1, d)])
-
-
-def subset_category_metrics(est, ref, member, n_draws: int, rng, n_boot: int = 1000) -> dict:
-    """Prediction error of one category of day subsets, each participant weighted equally.
-
-    A category is a family of input-day subsets (e.g. "3 consecutive days",
-    "no weekend day"); membership can differ between participants because weekdays
-    fall on different study days. Errors are first averaged over each participant's
-    member subsets, then across participants, so that people with more subsets do
-    not dominate. Pearson r needs one value per participant: it is averaged over
-    `n_draws` random draws of one member subset per participant.
-
-    Parameters:
-        est (ndarray): (n_subsets, n_participants) estimates of the target.
-        ref (ndarray): (n_participants,) true target values (days 8-12).
-        member (ndarray): (n_subsets, n_participants) boolean membership.
-        n_draws (int): number of random draws for Pearson r.
-        rng (np.random.Generator): random generator, seeded by the caller.
-        n_boot (int): number of participant-bootstrap resamples for the MAE CI.
-
-    Returns:
-        dict: n_participants, mae with its 95% CI (mae_lo, mae_hi), rmse, bias
-        (est - ref; > 0 = overestimation) and pearson_r.
-    """
-    err = np.where(member, est - ref, np.nan)
-    keep = member.any(0)
-    abs_u, sq_u, bias_u = (np.nanmean(f(err[:, keep]), 0) for f in (np.abs, np.square, lambda e: e))
-    boot = abs_u[bootstrap_indices(len(abs_u), n_boot)].mean(1)
-    rs = []
-    for _ in range(n_draws):
-        pick = np.where(member[:, keep], rng.random(member[:, keep].shape), -1).argmax(0)
-        rs.append(np.corrcoef(est[:, keep][pick, np.arange(keep.sum())], ref[keep])[0, 1])
-    return {"n_participants": int(keep.sum()), "mae": abs_u.mean(), "mae_lo": np.quantile(boot, 0.025),
-            "mae_hi": np.quantile(boot, 0.975), "rmse": np.sqrt(sq_u.mean()), "bias": bias_u.mean(),
-            "pearson_r": float(np.mean(rs))}
 
 
 # ---------------------------------------------------------------------------
@@ -416,7 +359,7 @@ def apply_paper_style():
     """Set matplotlib defaults for single-column figures of the two-column report.
 
     Sets font sizes, line widths, grid, the colour-blind-safe palette (PALETTE) and
-    the export settings (300 dpi, editable PDF fonts).
+    the export settings (300 dpi).
     """
     mpl.rcParams.update({
         "font.size": 7.5, "axes.labelsize": 7.5, "xtick.labelsize": 7, "ytick.labelsize": 7,
@@ -430,13 +373,13 @@ def apply_paper_style():
 
 
 def save_figure(fig, name: str) -> list[Path]:
-    """Save `fig` as figures/<name>.pdf and figures/<name>.png, then close it.
+    """Save `fig` as figures/<name>.png, then close it.
 
     Returns:
         list[Path]: paths of the saved files.
     """
     C.FIGURES_DIR.mkdir(parents=True, exist_ok=True)
-    paths = [C.FIGURES_DIR / f"{name}.{ext}" for ext in ("pdf", "png")]
+    paths = [C.FIGURES_DIR / f"{name}.{ext}" for ext in ("png",)]
     for p in paths:
         fig.savefig(p)
     plt.close(fig)

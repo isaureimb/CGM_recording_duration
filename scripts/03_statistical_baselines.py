@@ -1,6 +1,6 @@
-"""Statistical baselines (no learning): direct estimates, reliability, choice of days, drift, morning excursions.
+"""Statistical baselines (no learning): direct estimates, reliability, drift.
 
-Writes results/stats/*.csv and figures/stats_*.{pdf,png}.
+Writes results/stats/*.csv and figures/stats_*.png.
 Usage: PYTHONPATH=. python scripts/03_statistical_baselines.py
 """
 
@@ -20,7 +20,6 @@ from src.cgm_days.features import load_features, load_targets
 
 N_BOOT = 1000
 N_RESAMPLE = 500           # day-resampling repetitions in (b)
-N_DRAWS = 200              # random subset draws for Pearson r in (c)
 RELIABILITY_R = (0.8, 0.9)
 # Study days with study-day-locked early-morning glucose excursions (independent of
 # weekday; see figures/stats_hourly_heatmap), presumably protocol test meals.
@@ -225,99 +224,14 @@ def plot_lag(lags: pd.DataFrame, vc: pd.DataFrame):
 
 
 # ---------------------------------------------------------------------------
-# (c) Sampling design
-# ---------------------------------------------------------------------------
-
-def sampling_comparison(daily: pd.DataFrame, targets: pd.DataFrame, rng) -> pd.DataFrame:
-    """(c) Does the choice of input days matter, not only their number?
-
-    Evaluates every k-day subset of days 1-7, grouped by category (consecutive or not,
-    with or without weekend days, with or without the excursion days 1, 2, 5, 6),
-    against two references: days 8-12 and all 12 days (which overlaps the input).
-
-    Returns:
-        DataFrame: one row per (reference, target, k, category).
-    """
-    days = np.arange(1, C.N_DAYS + 1)
-    N, S_, SS = (S.day_matrix(daily, c) for c in ("n", "s", "ss"))
-    weekend = S.day_matrix(daily, "weekend").astype(bool)
-    all_mean, _, all_cv = S.pooled_over_days(N, S_, SS, np.ones_like(N, dtype=bool))
-    t = targets.set_index("user_id").sort_index()
-    refs = {"days_8_12": {"mean": t["ref_mean"].to_numpy(), "cv": t["ref_cv"].to_numpy()},
-            "all_12_days": {"mean": all_mean, "cv": all_cv}}
-
-    subsets = S.day_subsets(range(1, C.REF_DAYS[0]), [k for k in C.INPUT_LENGTHS if k < 7])
-    masks = np.stack([np.isin(days, sub) for sub in subsets["days"]])                     # subsets x days
-    est_mean, _, est_cv = S.pooled_over_days(N[None], S_[None], SS[None], masks[:, None, :])  # subsets x users
-    n_weekend = (weekend[None] & masks[:, None, :]).sum(-1)
-    has_excursion = np.isin(days, EXCURSION_DAYS)[None] & masks
-    n_users = N.shape[0]
-    gap0 = subsets["days"].map(lambda d: d[-1] == C.REF_DAYS[0] - 1).to_numpy()
-
-    def member(flag):  # broadcast a per-subset flag to subsets x users
-        return np.repeat(np.asarray(flag)[:, None], n_users, 1)
-
-    categories = [
-        ("layout", "all subsets", member(np.ones(len(subsets), bool))),
-        ("layout", "consecutive", member(subsets["consecutive"])),
-        ("layout", "non-consecutive", member(~subsets["consecutive"])),
-        ("layout", "consecutive, gap 0", member(subsets["consecutive"].to_numpy() & gap0)),
-        ("weekend", "weekdays only", n_weekend == 0),
-        ("weekend", "includes weekend", n_weekend > 0),
-        ("excursion days", f"none of days {EXCURSION_DAYS}", member(~has_excursion.any(1))),
-        ("excursion days", f"includes day in {EXCURSION_DAYS}", member(has_excursion.any(1))),
-    ]
-    rows = []
-    for ref_name, ref in refs.items():
-        for metric, est in (("mean", est_mean), ("cv", est_cv)):
-            for k in subsets["k"].unique():
-                in_k = (subsets["k"] == k).to_numpy()
-                for factor, level, mem in categories:
-                    m = mem[in_k]
-                    if not m.any() or (k == 1 and factor == "layout" and level != "all subsets"
-                                       and level != "consecutive, gap 0"):
-                        continue
-                    rows.append({"reference": ref_name, "target": metric, "k": k, "factor": factor, "level": level,
-                                 "n_subsets": int(m.any(1).sum()),
-                                 **S.subset_category_metrics(est[in_k], ref[metric], m, N_DRAWS, rng)})
-    return pd.DataFrame(rows)
-
-
-def plot_sampling(tab: pd.DataFrame):
-    """(c) MAE of the main categories of day subsets against k (days 8-12 reference), one panel per target."""
-    t = tab[tab["reference"] == "days_8_12"]
-    series = [("layout", "consecutive", "Consecutive", S.PALETTE[0], "o", "-"),
-              ("layout", "non-consecutive", "Non-consecutive", S.PALETTE[1], "s", "-"),
-              ("weekend", "weekdays only", "Weekdays only", S.PALETTE[2], "^", "--"),
-              ("weekend", "includes weekend", "Incl. weekend", S.PALETTE[3], "v", "--"),
-              ("excursion days", f"none of days {EXCURSION_DAYS}", "No excursion day", S.PALETTE[5], "D", ":")]
-    fig, axes = plt.subplots(1, 2, figsize=(S.COL_WIDTH, 1.75))
-    for ax, (metric, (_, name, unit)) in zip(axes, TARGETS.items()):
-        tm = t[t["target"] == metric]
-        for i, (factor, level, label, color, marker, ls) in enumerate(series):
-            s = tm[(tm["factor"] == factor) & (tm["level"] == level)]
-            ax.errorbar(s["k"] + 0.07 * (i - 2), s["mae"], yerr=[s["mae"] - s["mae_lo"], s["mae_hi"] - s["mae"]], color=color,
-                        marker=marker, ls=ls, lw=1.0, capsize=1.2, elinewidth=0.7, label=label)
-        ax.set_xlabel("Input days k (from days 1–7)")
-        ax.set_ylabel(f"MAE [{unit}]")
-        ax.set_xticks(sorted(tm["k"].unique()))
-        ax.set_title(name, fontsize=7.5)
-    handles, labels = axes[0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="lower center", ncols=3, bbox_to_anchor=(0.5, -0.14), handlelength=1.8,
-               columnspacing=1.0)
-    fig.tight_layout(w_pad=0.8)
-    return fig
-
-
-# ---------------------------------------------------------------------------
-# (d) Drift mixed models
+# (c) Drift mixed models
 # ---------------------------------------------------------------------------
 
 DRIFT_OUTCOMES = {"mean": "Daily mean [mmol/L]", "night_mean": "Nocturnal mean [mmol/L]", "cv": "Daily CV [%]"}
 
 
 def _fit(formula, data, re_formula=None, reml=True):
-    """(d) Fit a linear mixed model with a random intercept per participant, hiding convergence warnings."""
+    """(c) Fit a linear mixed model with a random intercept per participant, hiding convergence warnings."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConvergenceWarning)
         warnings.simplefilter("ignore", RuntimeWarning)
@@ -325,7 +239,7 @@ def _fit(formula, data, re_formula=None, reml=True):
 
 
 def _coef_table(res, outcome, model) -> pd.DataFrame:
-    """(d) Fixed effects of a fitted mixed model as a table: estimate, 95% CI and p-value."""
+    """(c) Fixed effects of a fitted mixed model as a table: estimate, 95% CI and p-value."""
     ci = res.conf_int()
     fe = res.fe_params.index
     return pd.DataFrame({"outcome": outcome, "model": model, "term": fe, "coef": res.fe_params.values,
@@ -334,7 +248,7 @@ def _coef_table(res, outcome, model) -> pd.DataFrame:
 
 
 def drift_models(daily: pd.DataFrame, participants: pd.DataFrame):
-    """(d) Do the daily metrics drift over the study days or depend on the weekday?
+    """(c) Do the daily metrics drift over the study days or depend on the weekday?
 
     Model A: study day and weekday as categories, with likelihood-ratio tests for each
     block. Model B: linear day trend, weekend and excursion-day indicators and a
@@ -380,7 +294,7 @@ def drift_models(daily: pd.DataFrame, participants: pd.DataFrame):
 
 
 def _effects(coefs: pd.DataFrame, outcome: str, prefix: str, ref_level: int) -> pd.DataFrame:
-    """(d) Model A effects of one factor (study day or weekday), with the reference level added at 0."""
+    """(c) Model A effects of one factor (study day or weekday), with the reference level added at 0."""
     t = coefs[(coefs["model"] == "A") & (coefs["outcome"] == outcome) & coefs["term"].str.startswith(prefix)]
     t = t.assign(level=t["term"].str.extract(r"T\.[dw](\d+)", expand=False).astype(int))
     ref = pd.DataFrame({"level": [ref_level], "coef": [0.0], "ci_lo": [0.0], "ci_hi": [0.0]})
@@ -388,7 +302,7 @@ def _effects(coefs: pd.DataFrame, outcome: str, prefix: str, ref_level: int) -> 
 
 
 def plot_drift(coefs: pd.DataFrame):
-    """(d) Model A effects with CIs: study day vs day 1 (left) and weekday vs Monday (right)."""
+    """(c) Model A effects with CIs: study day vs day 1 (left) and weekday vs Monday (right)."""
     fig, axes = plt.subplots(2, 2, figsize=(S.COL_WIDTH, 2.6), sharey="row",
                              gridspec_kw={"width_ratios": [C.N_DAYS, 7]})
     rows = [(("mean", "24 h mean", S.PALETTE[0], "o"), ("night_mean", "Nocturnal (00–04 h)", S.PALETTE[1], "s")),
@@ -418,107 +332,9 @@ def plot_drift(coefs: pd.DataFrame):
 
 
 # ---------------------------------------------------------------------------
-# (e) Morning excursions
-# ---------------------------------------------------------------------------
-
-FASTING_WINDOW = (3 * 60, 5 * 60)     # minutes after midnight: baseline = median 03:00-05:00
-MORNING_WINDOW = (4 * 60, 11 * 60)    # search window for the morning peak
-SPIKE_RISE = 2.0                      # mmol/L above baseline for timing / shape statistics
-DAY_GROUPS = {"days 1-2": (1, 2), "days 5-6": (5, 6), "days 3, 4, 7": (3, 4, 7), "days 8-12": tuple(C.REF_DAYS)}
-
-
-def morning_peaks(cgm: pd.DataFrame) -> pd.DataFrame:
-    """(e) Morning peak of each participant-day.
-
-    Fasting baseline = median glucose 03:00-05:00; peak = highest reading 04:00-11:00;
-    rise = peak - baseline. Days are grouped as in DAY_GROUPS.
-
-    Returns:
-        DataFrame: one row per (participant, day).
-    """
-    c = cgm.assign(minute=cgm["time"].dt.hour * 60 + cgm["time"].dt.minute, dow=cgm["time"].dt.day_of_week)
-    base = c[c["minute"].between(*FASTING_WINDOW, inclusive="left")].groupby(["user_id", "day"])["glucose"].median()
-    m = c[c["minute"].between(*MORNING_WINDOW, inclusive="left")]
-    pk = m.loc[m.groupby(["user_id", "day"])["glucose"].idxmax(), ["user_id", "day", "minute", "glucose", "dow"]]
-    pk = pk.rename(columns={"minute": "peak_minute", "glucose": "peak"}).merge(base.rename("base"), on=["user_id", "day"])
-    pk["rise"] = pk["peak"] - pk["base"]
-    group_of = {d: g for g, days in DAY_GROUPS.items() for d in days}
-    pk["group"] = pk["day"].map(group_of)
-    return pk
-
-
-def aligned_profiles(cgm: pd.DataFrame, peaks: pd.DataFrame, window=(-120, 240)) -> pd.DataFrame:
-    """(e) Glucose curves re-centred on the time of their morning peak, relative to the fasting baseline.
-
-    Only spike days (rise >= SPIKE_RISE) are kept, so that the average shape of the
-    excursion can be compared between groups of days.
-    """
-    sp = peaks[peaks["rise"] >= SPIKE_RISE]
-    c = cgm.merge(sp[["user_id", "day", "peak_minute", "base", "group"]], on=["user_id", "day"])
-    c["offset"] = c["time"].dt.hour * 60 + c["time"].dt.minute - c["peak_minute"]
-    c = c[c["offset"].between(*window)].assign(rel=lambda x: x["glucose"] - x["base"])
-    return c[["user_id", "day", "group", "offset", "rel"]]
-
-
-def morning_excursion_table(peaks: pd.DataFrame, aligned: pd.DataFrame) -> pd.DataFrame:
-    """(e) Prevalence, timing and shape of the morning peaks for each group of study days.
-
-    Includes a paired comparison of each participant with their own days 8-12, to
-    check the test-meal hypothesis for days 1, 2, 5 and 6.
-    """
-    def iqr(x):
-        return x.quantile(0.75) - x.quantile(0.25)
-
-    sp = peaks[peaks["rise"] >= SPIKE_RISE]
-    ev = aligned.pivot_table(index=["user_id", "day", "group"], columns="offset", values="rel")
-    dip = (ev.loc[:, 15:180].min(axis=1) < -0.3).groupby("group").mean()
-    # Participant-level paired contrast with the same participant's days 8-12.
-    rise_u = peaks.groupby(["user_id", "group"])["rise"].mean().unstack()
-    rows = []
-    for g in DAY_GROUPS:
-        pg, sg = peaks[peaks["group"] == g], sp[sp["group"] == g]
-        diff = rise_u[g] - rise_u["days 8-12"]
-        rows.append({
-            "group": g, "n_participant_days": len(pg),
-            **{f"frac_rise_ge_{t}": (pg["rise"] >= t).mean() for t in (1.5, 2.0, 3.0)},
-            "median_rise": pg["rise"].median(),
-            "paired_rise_diff_vs_8_12_median": diff.median() if g != "days 8-12" else np.nan,
-            "paired_frac_higher_than_8_12": (diff > 0).mean() if g != "days 8-12" else np.nan,
-            "n_spike_days": len(sg),
-            "peak_time_median_h": sg["peak_minute"].median() / 60,
-            "peak_time_iqr_min": iqr(sg["peak_minute"]),
-            "peak_time_median_h_weekday": sg.loc[sg["dow"] < 5, "peak_minute"].median() / 60,
-            "peak_time_median_h_weekend": sg.loc[sg["dow"] >= 5, "peak_minute"].median() / 60,
-            **{f"profile_at_{o:+d}min": ev.xs(g, level="group")[o].mean() for o in (-120, -60, 0, 60, 90, 120, 180)},
-            "frac_dip_below_baseline_3h": dip[g],
-        })
-    return pd.DataFrame(rows)
-
-
-def plot_morning_profile(aligned: pd.DataFrame):
-    """(e) Average peak-aligned morning excursion for each group of study days (spike days only)."""
-    prof = aligned.groupby(["group", "offset"])["rel"].agg(["mean", "sem"]).reset_index()
-    fig, ax = plt.subplots(figsize=(S.COL_WIDTH * 0.62, 1.7))
-    styles = {"days 5-6": (S.PALETTE[5], "-"), "days 1-2": (S.PALETTE[1], "-"),
-              "days 3, 4, 7": (S.PALETTE[4], "--"), "days 8-12": (S.PALETTE[0], "-")}
-    for g, (color, ls) in styles.items():
-        p = prof[prof["group"] == g]
-        ax.fill_between(p["offset"], p["mean"] - 1.96 * p["sem"], p["mean"] + 1.96 * p["sem"], color=color, alpha=0.2, lw=0)
-        ax.plot(p["offset"], p["mean"], color=color, ls=ls, lw=1.1, label=f"Days {g[5:].replace('-', '–')}")
-    ax.axhline(0, color="black", lw=0.6)
-    ax.set_xlabel("Time from morning peak [min]")
-    ax.set_ylabel("Glucose − fasting [mmol/L]")
-    ax.set_xticks(range(-120, 241, 120))
-    ax.set_xticks(range(-60, 241, 120), minor=True)
-    ax.legend(loc="upper right", handlelength=1.5)
-    fig.tight_layout()
-    return fig
-
-
-# ---------------------------------------------------------------------------
 
 def main():
-    """Run analyses (a) to (e) in order; print and save their tables and figures."""
+    """Run analyses (a) to (c) in order; print and save their tables and figures."""
     S.apply_paper_style()
     rng = np.random.default_rng(C.RANDOM_SEED)
     cgm, participants = load_cgm(), load_participants()
@@ -553,12 +369,6 @@ def main():
     S.save_figure(plot_lag(lags, vc), "stats_lag_correlation")
 
     # (c)
-    samp = sampling_comparison(daily, targets, rng)
-    S.save_table(samp, "sampling_comparison")
-    print(samp[samp["reference"] == "days_8_12"].round(3).to_string(index=False))
-    S.save_figure(plot_sampling(samp), "stats_sampling")
-
-    # (d)
     coefs, lrts, vcs, years = drift_models(daily, participants)
     S.save_table(coefs, "drift_mixed_model_coefficients")
     S.save_table(lrts, "drift_mixed_model_lrt")
@@ -569,14 +379,6 @@ def main():
     print(vcs.round(4).to_string(index=False))
     print(years.round(4).to_string(index=False))
     S.save_figure(plot_drift(coefs), "stats_drift_model")
-
-    # (e)
-    peaks = morning_peaks(cgm)
-    aligned = aligned_profiles(cgm, peaks)
-    morning = morning_excursion_table(peaks, aligned)
-    S.save_table(morning, "morning_excursions")
-    print(morning.round(3).T.to_string())
-    S.save_figure(plot_morning_profile(aligned), "stats_morning_profile")
 
 
 if __name__ == "__main__":

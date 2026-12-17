@@ -163,7 +163,7 @@ def plot_validation_curves(curves: pd.DataFrame, path_stem) -> None:
     """Plot the validation curves: 2 x 2 grid (target x model).
 
     Training MAE dashed, validation MAE solid with a +/- 1 SD band over folds, for
-    k = 1 and k = 7. Saved as <path_stem>.pdf and .png.
+    k = 1 and k = 7. Saved as <path_stem>.png.
     """
     fig, axes = plt.subplots(2, 2, figsize=(9, 6.5), constrained_layout=True)
     for i, target in enumerate(M.REGRESSION_TARGETS):
@@ -192,7 +192,7 @@ def plot_learning_curves(curves: pd.DataFrame, path_stem) -> None:
     """Plot the learning curves: 2 x 2 grid (window x target).
 
     Test MAE versus number of training participants for each model, with the
-    direct estimate as a dotted reference line. Saved as <path_stem>.pdf and .png.
+    direct estimate as a dotted reference line. Saved as <path_stem>.png.
     """
     fig, axes = plt.subplots(2, 2, figsize=(9, 6.5), constrained_layout=True)
     for i, (k, gap) in enumerate(WINDOWS):
@@ -218,9 +218,8 @@ def plot_learning_curves(curves: pd.DataFrame, path_stem) -> None:
 
 
 def _save(fig, path_stem) -> None:
-    """Save `fig` as <path_stem>.pdf and <path_stem>.png, then close it."""
-    for ext in ("pdf", "png"):
-        fig.savefig(f"{path_stem}.{ext}", dpi=200)
+    """Save `fig` as <path_stem>.png, then close it."""
+    fig.savefig(f"{path_stem}.png", dpi=200)
     plt.close(fig)
 
 

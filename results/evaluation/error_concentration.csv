@@ -19,6 +19,11 @@ ref_cv,lightgbm,cgm+covariates,2,0.1817,0.4022,0.3006,0.5557,0.4381
 ref_cv,lightgbm,cgm+covariates,3,0.1853,0.4063,0.3089,0.569,0.4549
 ref_cv,lightgbm,cgm+covariates,5,0.1849,0.4055,0.305,0.5587,0.4537
 ref_cv,lightgbm,cgm+covariates,7,0.1943,0.4322,0.3163,0.586,0.4542
+ref_cv,mlp,cgm,1,0.1708,0.3751,0.2812,0.5143,0.4215
+ref_cv,mlp,cgm,2,0.1782,0.395,0.2966,0.5511,0.4364
+ref_cv,mlp,cgm,3,0.1803,0.3951,0.2983,0.5478,0.4454
+ref_cv,mlp,cgm,5,0.1828,0.4047,0.3051,0.5675,0.4449
+ref_cv,mlp,cgm,7,0.1917,0.4254,0.3129,0.5799,0.459
 ref_cv,population_mean,none,1,0.1585,0.3466,0.2642,0.4834,0.4021
 ref_cv,population_mean,none,2,0.1585,0.3466,0.2642,0.4834,0.4021
 ref_cv,population_mean,none,3,0.1585,0.3466,0.2642,0.4834,0.4021
@@ -64,6 +69,11 @@ ref_mean,lightgbm,cgm+covariates,2,0.1792,0.4107,0.3012,0.5672,0.443
 ref_mean,lightgbm,cgm+covariates,3,0.1874,0.4302,0.3087,0.5807,0.4584
 ref_mean,lightgbm,cgm+covariates,5,0.1886,0.4369,0.3078,0.5867,0.44
 ref_mean,lightgbm,cgm+covariates,7,0.1914,0.4473,0.3089,0.592,0.4355
+ref_mean,mlp,cgm,1,0.1725,0.3652,0.29,0.5214,0.4416
+ref_mean,mlp,cgm,2,0.1741,0.3722,0.2991,0.5473,0.4381
+ref_mean,mlp,cgm,3,0.1757,0.3679,0.2941,0.5253,0.4486
+ref_mean,mlp,cgm,5,0.1773,0.3746,0.2978,0.5382,0.4421
+ref_mean,mlp,cgm,7,0.1817,0.3866,0.3021,0.5489,0.4452
 ref_mean,population_mean,none,1,0.1703,0.3706,0.2858,0.5208,0.4417
 ref_mean,population_mean,none,2,0.1703,0.3706,0.2858,0.5208,0.4417
 ref_mean,population_mean,none,3,0.1703,0.3706,0.2858,0.5208,0.4417

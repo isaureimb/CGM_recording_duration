@@ -1,15 +1,12 @@
 """How many days are needed per period of the day (night, morning, afternoon, evening)?
 
 Same models and splits as the main benchmark, on each period's own eligible sample.
-Writes results/stats/period_sample_flow.csv, results/models/periods_*.csv and
-figures/periods_error_vs_days.{pdf,png}. Requires 01_prepare_data.py.
+Writes results/models/periods_vs_{direct,ridge}.csv and
+figures/periods_error_vs_days.png. Requires 01_prepare_data.py.
 
-Usage
-    PYTHONPATH=. python scripts/07_periods.py            # 4 periods x 5 k x 25 outer splits
-    PYTHONPATH=. python scripts/07_periods.py --quick    # outer repeat 0 only
+Usage: PYTHONPATH=. python scripts/06_periods.py   (4 periods x 5 k x 25 outer splits)
 """
 
-import argparse
 import time
 
 import matplotlib.pyplot as plt
@@ -21,20 +18,10 @@ from src.cgm_days import models as M
 from src.cgm_days import periods as P
 from src.cgm_days.data import load_cgm
 from src.cgm_days.features import load_features
-from src.cgm_days.neural import compare_to_reference
 
 MODELS_DIR = C.RESULTS_DIR / "models"
-STATS_DIR = C.RESULTS_DIR / "stats"
 BASE_MODELS = {("population_mean", "none"), ("direct", "single"), ("calibrated_direct", "single"), ("ridge", "cgm")}
 MODEL_ORDER = ["population_mean", "direct", "calibrated_direct", "ridge (period)", "ridge (period+day)"]
-
-
-def parse_args() -> argparse.Namespace:
-    """Read the command-line options (see --help)."""
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--quick", action="store_true", help="outer repeat 0 only (5 splits instead of 25)")
-    parser.add_argument("--n-jobs", type=int, default=-1, help="parallel workers (one task per period x k x split)")
-    return parser.parse_args()
 
 
 def base_specs(target: str) -> list[M.ModelSpec]:
@@ -109,7 +96,6 @@ def plot_error_vs_days(summary: pd.DataFrame):
 
 def main():
     """Build the period tables, fit all models in parallel over the outer splits, and save the results."""
-    args = parse_args()
     cgm = load_cgm()
     eligible = P.eligible_participants(cgm)
     flow = P.sample_flow(cgm)
@@ -120,29 +106,23 @@ def main():
               for p in P.PERIODS for k in C.INPUT_LENGTHS}
     print(f"period features: {(time.perf_counter() - start) / 60:.1f} min")
 
-    repeats = [0] if args.quick else None
     tasks = [delayed(run_one)(*tables[(p, k)], p, k, r, f, ids)
-             for (p, k) in tables for r, f, ids in M.outer_splits(repeats)]
+             for (p, k) in tables for r, f, ids in M.outer_splits()]
     start = time.perf_counter()
-    preds = pd.concat(Parallel(n_jobs=args.n_jobs, verbose=5)(tasks), ignore_index=True)
+    preds = pd.concat(Parallel(n_jobs=-1, verbose=5)(tasks), ignore_index=True)
     print(f"period benchmark: {len(tasks)} tasks, {(time.perf_counter() - start) / 60:.1f} min")
 
     per_fold = M.fold_metrics(preds, "regression")
     summary = split_target(M.summarise(per_fold))
-    vs_direct = split_target(compare_to_reference(per_fold, reference=("direct", "single")))
-    vs_ridge = split_target(compare_to_reference(per_fold, reference=("ridge", "period")))
+    vs_direct = split_target(M.compare_to_reference(per_fold, reference=("direct", "single")))
+    vs_ridge = split_target(M.compare_to_reference(per_fold, reference=("ridge", "period")))
 
-    STATS_DIR.mkdir(parents=True, exist_ok=True)
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     C.FIGURES_DIR.mkdir(parents=True, exist_ok=True)
-    flow.to_csv(STATS_DIR / "period_sample_flow.csv", index=False)
-    split_target(per_fold).to_csv(MODELS_DIR / "periods_metrics_per_fold.csv", index=False)
-    summary.to_csv(MODELS_DIR / "periods_summary.csv", index=False)
     vs_direct.to_csv(MODELS_DIR / "periods_vs_direct.csv", index=False)
     vs_ridge.to_csv(MODELS_DIR / "periods_vs_ridge.csv", index=False)
     fig = plot_error_vs_days(summary)
-    for ext in ("pdf", "png"):
-        fig.savefig(C.FIGURES_DIR / f"periods_error_vs_days.{ext}", dpi=200, bbox_inches="tight")
+    fig.savefig(C.FIGURES_DIR / "periods_error_vs_days.png", dpi=200, bbox_inches="tight")
 
     pd.set_option("display.width", 200)
     for target in ("ref_mean", "ref_cv"):

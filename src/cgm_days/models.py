@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import dataclass, field, replace
+import warnings
+from dataclasses import dataclass, field
 from typing import Callable
 
 import numpy as np
 import pandas as pd
 from lightgbm import LGBMClassifier, LGBMRegressor
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin, clone
+from sklearn.compose import TransformedTargetRegressor
 from sklearn.dummy import DummyClassifier, DummyRegressor
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+from sklearn.exceptions import ConvergenceWarning
 from sklearn.impute import SimpleImputer
 from sklearn.inspection import permutation_importance
 from sklearn.linear_model import LinearRegression, LogisticRegression, Ridge
@@ -20,6 +23,7 @@ from sklearn.metrics import (average_precision_score, balanced_accuracy_score, b
                              mean_absolute_error, r2_score, roc_auc_score, roc_curve,
                              root_mean_squared_error)
 from sklearn.model_selection import GridSearchCV, KFold, StratifiedKFold, cross_val_predict
+from sklearn.neural_network import MLPRegressor
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -32,12 +36,7 @@ REGRESSION_TARGETS = ("ref_mean", "ref_cv")
 CLASSIFICATION_TARGET = "high_cv"
 DIRECT_FEATURE = {"ref_mean": "mean", "ref_cv": "cv", CLASSIFICATION_TARGET: "cv"}
 COVARIATES = ["age", "is_female", "bmi", "waist_hip_ratio"]
-# Start-year indicators (sensitivity analysis only). 2019 is the reference level;
-# the 6 participants who started in late 2018 are pooled with it.
-START_YEARS = (2020, 2021, 2022, 2023)
-YEAR_COLUMNS = [f"start_{year}" for year in START_YEARS]
-YEAR_SUFFIX = "+year"
-FEATURE_SETS = ("none", "single", "cgm", "cgm+covariates", "single+year", "cgm+covariates+year")
+FEATURE_SETS = ("none", "single", "cgm", "cgm+covariates")
 HIGH_CV_QUANTILE = 0.75
 N_INNER_FOLDS = 5
 REGRESSION_SCORING = "neg_mean_absolute_error"
@@ -58,6 +57,11 @@ RF_FIXED = {"n_estimators": 100, "random_state": SEED, "n_jobs": 1}
 LGBM_FIXED = {"learning_rate": 0.05, "min_child_samples": 20, "subsample": 0.8, "subsample_freq": 1,
               "colsample_bytree": 0.8, "reg_lambda": 1.0, "random_state": SEED, "n_jobs": 1, "verbose": -1}
 LOGISTIC_FIXED = {"max_iter": 5000}
+# Small neural network (MLP): fixed settings and grid searched by the inner CV
+# (network size fixed to one hidden layer of 16 units; weight decay alpha tuned).
+MLP_FIXED = {"hidden_layer_sizes": (16,), "solver": "adam", "learning_rate_init": 1e-3, "early_stopping": True,
+             "validation_fraction": 0.15, "n_iter_no_change": 20, "max_iter": 2000, "random_state": SEED}
+MLP_GRID = {"alpha": [0.1, 1.0, 10.0]}
 
 
 # --------------------------------------------------------------------------- estimators
@@ -127,6 +131,20 @@ class LogTargetRegressor(RegressorMixin, BaseEstimator):
         return np.exp(pred) if self.log_target else pred
 
 
+class QuietMLPRegressor(MLPRegressor):
+    """sklearn MLPRegressor that hides convergence warnings.
+
+    Early stopping usually ends training; the remaining warnings (thousands across
+    the benchmark) carry no information here.
+    """
+
+    def fit(self, X, y):
+        """Fit the network with ConvergenceWarning silenced."""
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", ConvergenceWarning)
+            return super().fit(X, y)
+
+
 def _pipeline(model: BaseEstimator, scale: bool) -> Pipeline:
     """Pipeline: median imputation, then standardisation if `scale`, then `model`.
 
@@ -175,11 +193,22 @@ def _regression_model(model: BaseEstimator, grid: dict, scale: bool, log_grid: l
     return estimator, _prefixed(grid, "model__regressor__") | {"model__log_target": log_grid}
 
 
+def mlp_pipeline() -> Pipeline:
+    """Median imputation, standardised inputs and an MLP trained on a standardised target.
+
+    Returns:
+        Pipeline: the full estimator (settings in MLP_FIXED, alpha tuned with MLP_GRID).
+    """
+    network = TransformedTargetRegressor(regressor=QuietMLPRegressor(**MLP_FIXED), transformer=StandardScaler())
+    return _pipeline(network, scale=True)
+
+
 def regression_specs(target: str) -> list[ModelSpec]:
     """All regression models of the benchmark for `target` ('ref_mean' or 'ref_cv').
 
     Baselines (population mean, direct, calibrated direct), then ridge and LightGBM
-    on 'cgm' and 'cgm+covariates', and random forest on 'cgm' only (slowest model).
+    on 'cgm' and 'cgm+covariates', and random forest and a small neural network (MLP)
+    on 'cgm' only (the slowest models).
 
     Returns:
         list[ModelSpec]: the models to evaluate.
@@ -197,21 +226,8 @@ def regression_specs(target: str) -> list[ModelSpec]:
     # Random forest is the slowest model: one feature set, no target transform.
     specs.append(ModelSpec("random_forest", "cgm", *_regression_model(RandomForestRegressor(**RF_FIXED), RF_GRID,
                                                                       False, [False])))
+    specs.append(ModelSpec("mlp", "cgm", mlp_pipeline(), _prefixed(MLP_GRID, "model__regressor__")))
     return specs
-
-
-def start_year_specs(target: str) -> list[ModelSpec]:
-    """Sensitivity analysis: calibrated direct and ridge, with and without start-year indicators.
-
-    The models without year are the benchmark's own specs (same grids), so the
-    comparison isolates the effect of adding the year of the recording.
-
-    Returns:
-        list[ModelSpec]: the four models.
-    """
-    base = [s for s in regression_specs(target)
-            if (s.name, s.feature_set) in {("calibrated_direct", "single"), ("ridge", "cgm+covariates")}]
-    return base + [replace(s, feature_set=s.feature_set + YEAR_SUFFIX) for s in base]
 
 
 def classification_specs() -> list[ModelSpec]:
@@ -256,33 +272,17 @@ def load_window(k: int, gap: int) -> tuple[pd.DataFrame, list[str]]:
     feats = load_features(k, gap).set_index("user_id")
     cgm_cols = [c for c in feats.columns if feats[c].notna().any()]
     participants = load_participants().set_index("user_id")
-    covariates = participants[COVARIATES].join(start_year_indicators(participants["window_start"]))
+    covariates = participants[COVARIATES]
     targets = load_targets().set_index("user_id")
     table = feats[cgm_cols].join(covariates, how="left").join(targets, how="inner")
     return table.sort_index(), cgm_cols
-
-
-def start_year_indicators(window_start: pd.Series) -> pd.DataFrame:
-    """One-hot indicators of the start year of the CGM window (reference level: 2018-2019).
-
-    Only used in the start-year sensitivity analysis.
-
-    Parameters:
-        window_start (Series): first day of each participant's window.
-
-    Returns:
-        DataFrame: columns YEAR_COLUMNS (0/1).
-    """
-    year = window_start.dt.year
-    return pd.DataFrame({col: (year == y).astype(float) for col, y in zip(YEAR_COLUMNS, START_YEARS)},
-                        index=window_start.index)
 
 
 def feature_columns(feature_set: str, target: str, cgm_cols: list[str]) -> list[str]:
     """Input columns of a feature set for `target`.
 
     'none' still passes one column (the dummy models ignore it); 'single' is the
-    input statistic matching the target; '+year' adds the start-year indicators.
+    input statistic matching the target.
 
     Returns:
         list[str]: column names.
@@ -290,8 +290,6 @@ def feature_columns(feature_set: str, target: str, cgm_cols: list[str]) -> list[
     Raises:
         ValueError: for an unknown feature set.
     """
-    if feature_set.endswith(YEAR_SUFFIX):
-        return feature_columns(feature_set.removesuffix(YEAR_SUFFIX), target, cgm_cols) + YEAR_COLUMNS
     if feature_set in ("none", "single"):
         return [DIRECT_FEATURE[target]]
     if feature_set == "cgm":
@@ -671,23 +669,37 @@ def summarise_by_feature(per_split: pd.DataFrame, value: str) -> pd.DataFrame:
     return agg.sort_values(GROUP_KEYS + ["rank"]).reset_index(drop=True)
 
 
-def paired_comparison(per_fold: pd.DataFrame, metric: str = "mae") -> pd.DataFrame:
-    """Compare each '<feature set>+year' model with the same model without year, fold by fold.
+def compare_to_reference(per_fold: pd.DataFrame, reference: tuple[str, str] = ("ridge", "cgm"),
+                         metric: str = "mae") -> pd.DataFrame:
+    """Compare each model with a reference model (default ridge on 'cgm'), fold by fold.
+
+    Parameters:
+        per_fold (DataFrame): output of models.fold_metrics.
+        reference (tuple[str, str]): (model, feature_set) of the reference.
+        metric (str): metric to compare (default MAE).
 
     Returns:
-        DataFrame: one row per (target, model, feature set, k, gap) with the mean and SD
-        of the metric without and with year, of the per-fold difference
-        (with - without), and the share of folds where adding the year helps.
+        DataFrame: one row per (target, model, feature_set, k, gap) with the mean metric
+        of the model and of the reference, the mean and SD of the per-fold difference
+        (model - reference; < 0 = model better) and the share of folds where the
+        model is better.
     """
-    keys = ["target", "model", "k", "gap", "repeat", "fold"]
-    with_year = per_fold[per_fold["feature_set"].str.endswith(YEAR_SUFFIX)]
-    without = per_fold[~per_fold["feature_set"].str.endswith(YEAR_SUFFIX)]
-    paired = without.merge(with_year, on=keys, suffixes=("_without", "_with"))
-    paired[f"{metric}_diff"] = paired[f"{metric}_with"] - paired[f"{metric}_without"]
-    cols = [f"{metric}_without", f"{metric}_with", f"{metric}_diff"]
-    agg = paired.groupby(["target", "model", "feature_set_without", "k", "gap"])[cols].agg(["mean", "std"])
-    agg.columns = [f"{c}_{s}" for c, s in agg.columns]
-    agg["n_folds"] = paired.groupby(["target", "model", "feature_set_without", "k", "gap"]).size()
-    agg["frac_folds_improved"] = (paired[f"{metric}_diff"] < 0).groupby(
-        [paired[c] for c in ["target", "model", "feature_set_without", "k", "gap"]]).mean()
-    return agg.reset_index().rename(columns={"feature_set_without": "feature_set"})
+    ref_name, ref_fs = reference
+    keys = [c for c in FOLD_KEYS if c not in ("model", "feature_set")]
+    ref = per_fold[(per_fold["model"] == ref_name) & (per_fold["feature_set"] == ref_fs)]
+    ref = ref[keys + [metric]].rename(columns={metric: f"{metric}_reference"})
+    paired = per_fold.merge(ref, on=keys)
+    paired = paired[~((paired["model"] == ref_name) & (paired["feature_set"] == ref_fs))]
+    paired["diff"] = paired[metric] - paired[f"{metric}_reference"]
+    group = ["target", "model", "feature_set", "k", "gap"]
+    out = paired.groupby(group).agg(**{
+        metric: (metric, "mean"),
+        f"{metric}_reference": (f"{metric}_reference", "mean"),
+        "diff_mean": ("diff", "mean"),
+        "diff_sd": ("diff", "std"),
+        "frac_folds_better": ("diff", lambda d: float((d < 0).mean())),
+        "n_folds": ("diff", "size"),
+    })
+    out = out.reset_index()
+    out.insert(2, "reference", f"{ref_name} ({ref_fs})")
+    return out

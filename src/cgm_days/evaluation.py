@@ -6,7 +6,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from scipy import stats
-from sklearn.calibration import calibration_curve
 
 from . import config as C
 from .stats import bootstrap_indices
@@ -16,7 +15,7 @@ from .stats import bootstrap_indices
 # ---------------------------------------------------------------------------
 
 MODEL_ORDER = ["population_mean", "population_prevalence", "direct", "direct_cv_score", "calibrated_direct",
-               "ridge", "logistic", "random_forest", "lightgbm", "selected"]
+               "ridge", "logistic", "random_forest", "lightgbm", "mlp", "selected"]
 MODEL_LABELS = {
     "population_mean": "Population mean",
     "population_prevalence": "Training prevalence",
@@ -27,6 +26,7 @@ MODEL_LABELS = {
     "logistic": "Logistic (L2)",
     "random_forest": "Random forest",
     "lightgbm": "LightGBM",
+    "mlp": "MLP",
     "selected": "Inner-CV selected",
 }
 # Okabe-Ito hues (checked for colour-vision deficiency); the population baselines
@@ -39,10 +39,12 @@ MODEL_COLORS = {
     "ridge": "#0072B2", "logistic": "#0072B2",
     "random_forest": "#009E73",
     "lightgbm": "#CC79A7",
+    "mlp": "#56B4E9",
     "selected": "#000000",
 }
 MODEL_MARKERS = {"population_mean": "", "population_prevalence": "", "direct": "o", "direct_cv_score": "o",
                  "calibrated_direct": "s", "ridge": "D", "logistic": "D", "random_forest": "^", "lightgbm": "v",
+                 "mlp": "P",
                  "selected": "*"}
 FEATURE_SET_ORDER = ["none", "single", "cgm", "cgm+covariates", "inner-cv"]
 FEATURE_SET_LABELS = {"none": "", "single": "", "cgm": "CGM", "cgm+covariates": "CGM+cov.", "inner-cv": ""}
@@ -52,12 +54,9 @@ FEATURE_SET_LINESTYLES = {"none": ":", "single": "-", "cgm": "-", "cgm+covariate
 # model, declared a priori (not chosen on test folds), per task.
 BASELINE = ("direct", "single")
 PRIMARY = ("ridge", "cgm")
-BASELINE_CLF = ("direct_cv_score", "single")
-PRIMARY_CLF = ("logistic", "cgm")
 SELECTED = ("selected", "inner-cv")
 # Methods shown in the main figures (all methods appear in the tables and appendix figures).
 HEADLINE = [("population_mean", "none"), BASELINE, ("calibrated_direct", "single"), PRIMARY, SELECTED]
-HEADLINE_CLF = [BASELINE_CLF, ("calibrated_direct", "single"), PRIMARY_CLF, SELECTED]
 
 TARGET_LABELS = {"ref_mean": "Mean glucose", "ref_cv": "Glucose CV"}
 TARGET_NOUNS = {"ref_mean": "mean glucose", "ref_cv": "glucose CV"}  # mid-sentence form (keeps "CV" upper case)
@@ -366,99 +365,6 @@ def paired_difference(boot_df: pd.DataFrame, point: pd.DataFrame, by: list[str],
 
 
 # ---------------------------------------------------------------------------
-# Classification metrics (weighted, vectorised over bootstrap replicates)
-# ---------------------------------------------------------------------------
-
-CLASSIFICATION_METRICS = ["roc_auc", "pr_auc", "sensitivity", "specificity", "brier", "prevalence"]
-
-
-def _ranking_metrics(y: np.ndarray, score: np.ndarray, w: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Weighted ROC-AUC and average precision, one value per row of weights `w`.
-
-    Tied scores are grouped: ROC-AUC counts ties as 1/2 (Mann-Whitney) and average
-    precision follows sklearn's step-wise definition.
-
-    Parameters:
-        y (ndarray): 0/1 labels.
-        score (ndarray): classifier scores (higher = more likely positive).
-        w (ndarray): (n_rep, n) row weights, e.g. bootstrap weights.
-
-    Returns:
-        tuple: (roc_auc, average_precision), arrays of length n_rep.
-    """
-    order = np.argsort(-score, kind="mergesort")
-    y, score, w = y[order], score[order], w[:, order]
-    starts = np.r_[0, np.flatnonzero(np.diff(score) != 0) + 1]
-    pos = np.add.reduceat(w * y, starts, axis=1)
-    neg = np.add.reduceat(w * (1 - y), starts, axis=1)
-    n_pos, n_neg = pos.sum(1), neg.sum(1)
-    fp = neg.cumsum(1)
-    auc = (pos * (n_neg[:, None] - fp + 0.5 * neg)).sum(1) / (n_pos * n_neg)
-    tp = pos.cumsum(1)
-    with np.errstate(invalid="ignore", divide="ignore"):
-        precision = np.where(tp + fp > 0, tp / (tp + fp), 0.0)
-    ap = (pos * precision).sum(1) / n_pos
-    return auc, ap
-
-
-def classification_metrics(y_true, score, y_pred, is_probability: bool, weights=None) -> dict[str, np.ndarray]:
-    """Metrics of the high-CV classification task.
-
-    ROC-AUC, PR-AUC (average precision), sensitivity and specificity of the hard
-    labels `y_pred`, Brier score (NaN for scores that are not probabilities) and
-    prevalence. `weights` evaluates many bootstrap replicates at once; by default
-    every row has weight 1.
-
-    Returns:
-        dict: metric name -> array (one value per row of weights).
-    """
-    y = np.asarray(y_true, dtype=float)
-    s = np.asarray(score, dtype=float)
-    yhat = np.asarray(y_pred, dtype=float)
-    w = np.ones((1, len(y))) if weights is None else np.atleast_2d(weights)
-    auc, ap = _ranking_metrics(y, s, w)
-    n_pos, n_neg = w @ y, w @ (1 - y)
-    brier = (w @ (s - y) ** 2) / w.sum(1) if is_probability else np.full(len(w), np.nan)
-    return {"roc_auc": auc, "pr_auc": ap, "sensitivity": (w @ (y * yhat)) / n_pos,
-            "specificity": (w @ ((1 - y) * (1 - yhat))) / n_neg, "brier": brier, "prevalence": n_pos / w.sum(1)}
-
-
-def classification_table(df: pd.DataFrame, by: list[str], boot: Bootstrap | None = None) -> pd.DataFrame:
-    """Classification metrics for each group, with participant-bootstrap CIs if `boot` is given.
-
-    Parameters:
-        df (DataFrame): classification predictions (user_id, y_true, y_prob, y_pred,
-            is_probability and the `by` columns).
-        by (list[str]): grouping columns.
-        boot (Bootstrap, optional): shared resampling plan.
-
-    Returns:
-        DataFrame: one row per group.
-    """
-    rows = []
-    for key, g in df.groupby(by, sort=True):
-        args = (g["y_true"], g["y_prob"], g["y_pred"], bool(g["is_probability"].iloc[0]))
-        row = dict(zip(by, key))
-        row.update({k: float(v[0]) for k, v in classification_metrics(*args).items()})
-        if boot is not None:
-            reps = classification_metrics(*args, weights=boot.row_weights(g["user_id"]))
-            for k, v in reps.items():
-                row[f"{k}_lo"], row[f"{k}_hi"] = np.nanquantile(v, [0.025, 0.975]) if np.isfinite(v).any() else (np.nan,) * 2
-        rows.append(row)
-    return pd.DataFrame(rows)
-
-
-def reliability_curve(y_true, y_prob, n_bins: int = 10) -> pd.DataFrame:
-    """Calibration curve: mean predicted probability versus observed frequency, in quantile bins.
-
-    Returns:
-        DataFrame: columns mean_predicted and observed, one row per bin.
-    """
-    frac_pos, mean_pred = calibration_curve(y_true, y_prob, n_bins=n_bins, strategy="quantile")
-    return pd.DataFrame({"mean_predicted": mean_pred, "observed": frac_pos})
-
-
-# ---------------------------------------------------------------------------
 # Error concentration across participants
 # ---------------------------------------------------------------------------
 
@@ -511,11 +417,6 @@ def top_set(errors: pd.Series, frac: float) -> set:
     """Index labels of the fraction `frac` of largest values of `errors` (e.g. worst-predicted participants)."""
     n = max(1, int(round(frac * len(errors))))
     return set(errors.nlargest(n).index)
-
-
-def jaccard(a: set, b: set) -> float:
-    """Jaccard index |a & b| / |a | b| of two sets (e.g. overlap of worst-predicted participants)."""
-    return len(a & b) / len(a | b) if a | b else np.nan
 
 
 def cliffs_delta(x, y) -> float:
@@ -582,44 +483,17 @@ def compare_groups(df: pd.DataFrame, flag: str, variables: list[str]) -> pd.Data
 
 
 # ---------------------------------------------------------------------------
-# Minimum number of days
-# ---------------------------------------------------------------------------
-
-def smallest_k(ks, ok, sustained: bool = True) -> float:
-    """Smallest input length k for which the criterion `ok` holds (NaN if none).
-
-    With `sustained`, `ok` must also hold for every longer k, so that a lucky early
-    success followed by failures does not count. Used to report the minimum number
-    of days that meets the agreed error tolerance.
-
-    Parameters:
-        ks (array-like): input lengths.
-        ok (array-like of bool): whether the criterion holds for each k.
-        sustained (bool): require the criterion for all longer k as well.
-
-    Returns:
-        float: the smallest k, or NaN.
-    """
-    ks, ok = np.asarray(ks), np.asarray(ok, dtype=bool)
-    order = np.argsort(ks)
-    ks, ok = ks[order], ok[order]
-    if sustained:
-        ok = np.logical_and.accumulate(ok[::-1])[::-1]
-    return float(ks[ok][0]) if ok.any() else np.nan
-
-
-# ---------------------------------------------------------------------------
 # Figures and tables
 # ---------------------------------------------------------------------------
 
 def save_figure(fig, name: str, fig_dir=C.FIGURES_DIR) -> list:
-    """Save `fig` as <fig_dir>/<name>.pdf and .png (default figures/), then close it.
+    """Save `fig` as <fig_dir>/<name>.png (default figures/), then close it.
 
     Returns:
         list: paths of the saved files.
     """
     fig_dir.mkdir(parents=True, exist_ok=True)
-    paths = [fig_dir / f"{name}.{ext}" for ext in ("pdf", "png")]
+    paths = [fig_dir / f"{name}.{ext}" for ext in ("png",)]
     for p in paths:
         fig.savefig(p)
     plt.close(fig)

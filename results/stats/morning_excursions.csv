@@ -1,5 +1,0 @@
-group,n_participant_days,frac_rise_ge_1.5,frac_rise_ge_2.0,frac_rise_ge_3.0,median_rise,paired_rise_diff_vs_8_12_median,paired_frac_higher_than_8_12,n_spike_days,peak_time_median_h,peak_time_iqr_min,peak_time_median_h_weekday,peak_time_median_h_weekend,profile_at_-120min,profile_at_-60min,profile_at_+0min,profile_at_+60min,profile_at_+90min,profile_at_+120min,profile_at_+180min,frac_dip_below_baseline_3h
-days 1-2,1328,0.8682,0.75,0.4202,2.7,1.088,0.8666,996,8.25,105,8.25,9,0.101,0.5199,3.385,1.172,0.9227,0.6922,0.6604,0.2651
-days 5-6,1334,0.9205,0.8531,0.6252,3.45,1.736,0.919,1138,8.25,105,7.75,8.75,-0.02157,0.2834,3.941,0.6854,0.09295,0.1692,0.6055,0.6591
-"days 3, 4, 7",2000,0.6615,0.4715,0.204,1.9,0.31,0.6597,943,8.75,120,8.5,9.5,0.1795,0.5755,3.082,1.081,0.8326,0.7327,0.7307,0.2365
-days 8-12,3331,0.5197,0.3518,0.1264,1.54,,,1172,9,120,8.75,9.5,0.1729,0.4186,2.928,0.8624,0.7821,0.7097,0.8215,0.2235
